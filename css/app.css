@@ -168,6 +168,8 @@ select.field { background: var(--surface); }
 .store-link { display: flex; align-items: center; gap: 16px; min-height: 64px; padding: 12px 20px; border: 1px solid var(--outline); border-radius: 16px; color: var(--on-surface); text-decoration: none; }
 .store-link:hover { background: color-mix(in srgb, var(--on-surface) 8%, transparent); }
 .store-link .icon { width: 28px; height: 28px; }
+.store-soon { color: var(--on-surface-variant); border-style: dashed; cursor: default; }
+.store-soon:hover { background: none; }
 .store-words { display: grid; }
 .store-name { font: var(--title-medium); letter-spacing: var(--ls-title-medium); }
 .store-sub { font: var(--body-small); letter-spacing: var(--ls-body-small); color: var(--on-variant); }
