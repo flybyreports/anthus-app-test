@@ -1,6 +1,6 @@
 // Anthus · Office. Starts the page, signs people in (and signs new companies up), draws the frame (rail, list, detail) and keeps it fresh.
 
-import { isLocal, devShortcut, CONTACT, onTestServer, APP_STORE, GOOGLE_PLAY } from "./config.js";
+import { isLocal, devShortcut, CONTACT, onTestServer, APP_STORE, GOOGLE_PLAY, IOS_LIVE } from "./config.js";
 import { api, setToken, sentence } from "./api.js";
 import { store, team, takeSession, resetRecords, pull, loadShares, savedToken, saveToken, savedUntil, saveUntil, saveTeam, ROLE_NAMES } from "./store.js";
 import { h, add, icon, announce } from "./dom.js";
@@ -340,7 +340,9 @@ function getTheApp() {
   card(h("h1", { text: "Get the Anthus app", tabindex: "-1" }),
     h("p", { class: "muted" }, "Make your first report on your phone or tablet. Sign in with ", h("strong", { text: store.user.email }), ": we'll email you a code, just like here."),
     h("div", { class: "store-links" },
-      storeLink(APP_STORE, "app-store", "iphone", "App Store", "iPhone and iPad"),
+      IOS_LIVE ? storeLink(APP_STORE, "app-store", "iphone", "App Store", "iPhone and iPad")
+        : h("div", { class: "store-link store-soon", id: "app-store-soon" }, icon("iphone"),
+            h("span", { class: "store-words" }, h("span", { class: "store-name", text: "iPhone app" }), h("span", { class: "store-sub", text: "Coming soon" }))),
       storeLink(GOOGLE_PLAY, "google-play", "android", "Google Play", "Android phones and tablets")),
     h("p", { class: "note" }, icon("payments"), h("span", { text: "Plans are chosen in the app, when you need more than your free report. They're billed by your app store." })),
     h("p", { class: "muted entry-next", text: "You can also use Anthus Office here on the web: see your team's jobs, photos and reports, and invite your team." }),

@@ -40,6 +40,8 @@ export function serverFor(host, search = "", forTest = false) {
 
 // The apps, for the last step of signing up. Plans are chosen and paid for in the apps (billed by the app store).
 export const APP_STORE = "https://apps.apple.com/app/id6835507781";
+// Turn on once Apple approves the iPhone app; until then the sign-up shows "iPhone app coming soon", as the website does.
+export const IOS_LIVE = false;
 export const GOOGLE_PLAY = "https://play.google.com/store/apps/details?id=com.flybyreports.app";
 
 // Development shortcut, for taking screenshots without typing a sign-in code:
