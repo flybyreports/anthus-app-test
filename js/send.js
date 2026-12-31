@@ -30,7 +30,7 @@ import { store, report, job, photo, blocksOf, commentsOn, canChange, isSubmitted
   shareJob, linkAsksFor, linkApproval, reportApproval, signoffIsOld, signedForSending, canAskAgain, ALREADY_APPROVED, ASK_NAME, ASK_MEANS } from "./store.js";
 import { h, add, icon, announce, approvalLine, earlierWords, fullWhen } from "./dom.js";
 import { notice } from "./photos.js";
-import { STYLES, coverFor, coverJson, styleFor } from "./pdf/look.js";
+import { LOOKS, FULL_WIDTH, coverFor, coverJson, styleFor, presetChoice } from "./pdf/look.js";
 
 let pv = null;      // the one preview that is open, or null
 
@@ -170,26 +170,35 @@ async function rebuild() {
 }
 function status(el) { pv.pagesEl.textContent = ""; pv.pagesEl.appendChild(el); }
 
-// The choices beside the pages: style, cover page, and the one filled button.
+// The choices beside the pages: the look, Full-width photos (while a preset is chosen), cover page, and the one filled button.
+// The six looks in the phones' order: the Step 2 presets, then Classic, Field sheet and Photo focused. Choosing one changes
+// only the report's `style` (as on the phones): a preset's key, followed by "-full-width" while Full-width photos is on;
+// switching between presets keeps that choice.
 function drawSide() {
   const p = pv, r = report(p.id);
   if (!r) return;
   const keep = document.activeElement && p.side.contains(document.activeElement) ? document.activeElement.id : "";
   const own = { style: p.choice.style !== undefined ? p.choice.style : r.data.style, cover: p.choice.cover !== undefined ? p.choice.cover : r.data.cover };
-  const style = styleFor(own, p.look), cover = coverFor(own, p.look);
+  const preset = presetChoice(own.style), style = styleFor(own, p.look), cover = coverFor(own, p.look);
+  const chosen = preset ? preset.preset : style;
+  const choose = (value, focus) => { p.choice.style = value; saveLook(); rebuild().then(() => document.getElementById(focus)?.focus()); };
   p.side.textContent = "";
   const styles = h("div", { class: "style-list", role: "group", "aria-labelledby": "pv-style-h" });
-  for (const s of STYLES) {
-    styles.appendChild(h("button", { class: "style-choice" + (s.key === style ? " is-on" : ""), type: "button", id: `pv-style-${s.key}`, "aria-pressed": String(s.key === style),
-      onclick: () => { if (s.key === style) return; p.choice.style = s.key; saveLook(); rebuild().then(() => document.getElementById(`pv-style-${s.key}`)?.focus()); } },
-      h("span", { class: "style-name" }, s.key === style && icon("check"), s.label), h("span", { class: "style-note", text: s.note })));
+  for (const s of LOOKS) {
+    const on = s.key === chosen, isPreset = !!presetChoice(s.key);
+    styles.appendChild(h("button", { class: "style-choice" + (on ? " is-on" : ""), type: "button", id: `pv-style-${s.key}`, "aria-pressed": String(on),
+      onclick: () => { if (on) return; choose(isPreset && preset && preset.fullWidth ? s.key + FULL_WIDTH : s.key, `pv-style-${s.key}`); } },
+      h("span", { class: "style-name" }, on && icon("check"), s.label), h("span", { class: "style-note", text: s.note })));
   }
+  const wide = preset && h("input", { type: "checkbox", role: "switch", id: "pv-full-width", checked: preset.fullWidth,
+    onchange: (ev) => choose(preset.preset + (ev.target.checked ? FULL_WIDTH : ""), "pv-full-width") });
   const box = h("input", { type: "checkbox", role: "switch", id: "pv-cover", checked: cover.on,
     onchange: (ev) => { p.choice.cover = coverJson({ ...cover, on: ev.target.checked }); saveLook(); rebuild().then(() => document.getElementById("pv-cover")?.focus()); } });
   const pages = p.built ? `${p.built.pages.length} ${p.built.pages.length === 1 ? "page" : "pages"} · ${megabytes(p.built.bytes.length)}` : "";
   add(p.side,
     h("div", { class: "preview-choices" },
       h("h3", { id: "pv-style-h", text: "Style" }), styles,
+      wide && h("label", { class: "switch", for: "pv-full-width" }, h("span", { class: "switch-words" }, h("span", { class: "switch-name", text: "Full-width photos" }), h("span", { class: "style-note", text: preset.fullWidth ? "One photo to a line" : "Two photos across" })), wide, h("span", { class: "switch-track", "aria-hidden": "true" })),
       h("label", { class: "switch", for: "pv-cover" }, h("span", { class: "switch-words" }, h("span", { class: "switch-name", text: "Cover page" }), h("span", { class: "style-note", text: cover.on ? "On" : "Off" })), box, h("span", { class: "switch-track", "aria-hidden": "true" })),
       needsSignoff(p.id) && h("p", { class: "note", id: "pv-signoff" }, icon("signed"), !approvedEarlier(r) ? (job(r.data.jobID) ? SIDE_SIGNOFF : SIDE_SIGNOFF_APP) : canAskAgain(r) ? SIDE_SIGNOFF_OLD : SIDE_SIGNOFF_OLD_APP),
       needsSignoff(p.id) && approvedEarlier(r) && canAskAgain(r) && h("div", { class: "actions pv-again" },

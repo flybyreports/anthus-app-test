@@ -1,5 +1,8 @@
 // "Download Word (.docx)": the report as an editable Word document, the same file the Android app's Word copy makes
-// (DocxExporter.kt, the classic layout; the Step 2 presets are not offered anywhere yet). A real document: named styles
+// (DocxExporter.kt), in the report's look: a Step 2 preset (Photo report, Inspection report, Insurance documentation,
+// each with or without Full-width photos) when the report's `style` is one, laid out from the same plan as the PDF
+// (pdf/preset.js); otherwise the classic copy, whatever the classic look. No look has a cover page in Word, as on the
+// phones. Edit in Google Docs (gdocs.js) uploads this same file. A real document: named styles
 // in Arial, real bulleted lists, photos as inline pictures with their captions, two across in plain tables whose rows
 // never split, a header with the company's name and a footer with the report's name and the page number.
 // It is an editable copy, so the sign-off signature is left out (the sign-off sentence stays).
@@ -15,6 +18,8 @@
 
 import { model, newAssets, jpeg } from "./pdf/make.js";
 import { STANDARD } from "./pdf/look.js";
+import { visible, listItems, plan, photoRefs, stampFor, evidenceFacts } from "./pdf/preset.js";
+export { visible };
 
 const EMU = 914400;                           // Word's units per inch
 // Page and margins in twentieths of a point: US Letter, 0.75 inch all round.
@@ -52,26 +57,8 @@ function accentHex(colour) {
   return out.toString(16).toUpperCase().padStart(6, "0");
 }
 
-// ---- What a client copy shows (the phone's ClientBlocks) ----
-const UNANSWERED = /^#\d+ [\s\S]*? Not answered\.( Note: [\s\S]*)?$/;
-const listItems = (b) => (b.items || []).flatMap((s) => String(s ?? "").split("\n")).filter((s) => s.trim() && !UNANSWERED.test(s.trim()));
-function hasContent(b) {
-  switch (b.kind) {
-    case "title": case "meta": return true;
-    case "bullets": return listItems(b).length > 0;
-    case "photo": return !!b.photo;
-    case "estimate": return false;            // the office does not show estimates yet (see the note at the end)
-    default: return !!String(b.text || "").trim();
-  }
-}
-export function visible(blocks) {
-  const kept = blocks.filter(hasContent);
-  return kept.filter((b, i) => {
-    if (b.kind !== "heading") return true;
-    const next = kept.slice(i + 1).find((x) => x.kind !== "title" && x.kind !== "meta");
-    return !!next && next.kind !== "heading";
-  });
-}
+// What a client copy shows (the phone's ClientBlocks: no empty headings, text or lists, no unanswered checklist lines, no
+// heading with nothing under it) is `visible` in pdf/preset.js, shared with the presets' PDF.
 
 // ---- Pieces of the document, as the phone writes them ----
 function runs(text, o = {}) {
@@ -81,12 +68,15 @@ function runs(text, o = {}) {
     return (i > 0 ? "<w:r><w:br/></w:r>" : "") + `<w:r>${rpr ? `<w:rPr>${rpr}</w:rPr>` : ""}<w:t xml:space="preserve">${esc(line)}</w:t></w:r>`;
   }).join("");
 }
+// `level` 1 is a list item under another (the presets' Findings at a glance); `runs` replaces the text with ready-made runs.
 function para(text, o = {}) {
   const spacing = o.before == null && o.after == null ? "" : "<w:spacing" + (o.before != null ? ` w:before="${o.before}"` : "") + (o.after != null ? ` w:after="${o.after}"` : "") + "/>";
+  const level = o.level || 0;
   const ppr = (o.style ? `<w:pStyle w:val="${o.style}"/>` : "") + (o.keepNext ? "<w:keepNext/>" : "") +
     // The list is named on the paragraph as well as in its style, which every editor reads.
-    (o.bullet ? '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>' : "") + spacing;
-  return `<w:p>${ppr ? `<w:pPr>${ppr}</w:pPr>` : ""}${runs(text, o)}</w:p>`;
+    (o.bullet ? `<w:numPr><w:ilvl w:val="${level}"/><w:numId w:val="1"/></w:numPr>` : "") + spacing +
+    (o.bullet && level > 0 ? `<w:ind w:left="${360 * (level + 1)}" w:hanging="360"/>` : "");
+  return `<w:p>${ppr ? `<w:pPr>${ppr}</w:pPr>` : ""}${o.runs != null ? o.runs : runs(text, o)}</w:p>`;
 }
 // A picture placed in the text (inline, never floating), `inches` wide, kept with the caption under it.
 function picture(relId, n, inches, ratio) {
@@ -127,11 +117,14 @@ function styles(accent) {
     '<w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>' +
     "</w:styles>";
 }
-// One bulleted list: a round bullet in the report color.
-const numbering = (accent) => XML + `<w:numbering ${NS_W}>` +
-  '<w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="singleLevel"/><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/>' +
+// One bulleted list: a round bullet in the report color; the presets add a second level (a dash, in gray).
+const numbering = (accent, twoLevels = false) => XML + `<w:numbering ${NS_W}>` +
+  `<w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="${twoLevels ? "multilevel" : "singleLevel"}"/><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/>` +
   '<w:lvlText w:val="•"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="360" w:hanging="360"/></w:pPr>' +
-  `<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:color w:val="${accent}"/></w:rPr></w:lvl></w:abstractNum>` +
+  `<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:color w:val="${accent}"/></w:rPr></w:lvl>` +
+  (twoLevels ? '<w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="–"/><w:lvlJc w:val="left"/>' +
+    `<w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:color w:val="${META_INK}"/></w:rPr></w:lvl>` : "") +
+  "</w:abstractNum>" +
   '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>';
 // Footer: the report's name on the left, "Page N" on the right (an automatic page number).
 const footer = (name) => XML + `<w:ftr ${NS_W} ${NS_R}><w:p><w:pPr><w:pStyle w:val="Footer"/></w:pPr>${runs(name)}<w:r><w:tab/></w:r>` +
@@ -147,6 +140,73 @@ export const docxName = (title) => ((String(title || "").replace(/[/\\?%*|"<>:]/
 function copySize(a) {
   const scale = Math.min(1, PHOTO_MAX_PX / Math.max(a.w, a.h));
   return { w: Math.max(1, Math.round(a.w * scale)), h: Math.max(1, Math.round(a.h * scale)) };
+}
+
+// The body of a Step 2 preset, from the same plan as the PDF (pdf/preset.js; Android's DocxExporter presetBody).
+// `nextPic` numbers each picture; `addMedia` stores its bytes. Returns the body's XML.
+async function presetBody(m, assets, blocks, nextPic, addMedia) {
+  const preset = m.preset.preset, p = plan(preset, blocks), fullWidth = p.fullWidth(m.preset.fullWidth);   // one photo: always full width
+  const cols = fullWidth ? 1 : 2, cell = TEXT_W / cols;
+  // The widest a picture may be in its cell and the tallest: a square box two across, as on the PDF. Never wider than
+  // the photo's own dots allow at 150 to the inch.
+  const boxW = fullWidth ? 7.0 : 3.35, boxH = fullWidth ? 5.5 : 3.35;
+  const sized = (size, w0, h0) => { const ratio = size.h / Math.max(size.w, 1); let w = Math.min(w0, size.w / 150); if (w * ratio > h0) w = h0 / ratio; return w; };
+  const photoXml = async (c, w0, h0) => {
+    const a = c.photo.key ? assets.map.get(c.photo.key) : null;
+    if (!a) return null;
+    const size = copySize(a);
+    const bytes = await jpeg(assets, c.photo.key, PHOTO_MAX_PX, 0.85);
+    const n = nextPic();
+    const [rel, ratio] = addMedia(bytes, false, size.w, size.h);
+    return picture(rel, n, sized(size, w0, h0), ratio);
+  };
+  const table = (widths, cells, border = false) => `<w:tbl><w:tblPr><w:tblW w:w="${widths.reduce((x, y) => x + y, 0)}" w:type="dxa"/><w:tblLayout w:type="fixed"/>` +
+    (border ? '<w:tblBorders><w:bottom w:val="single" w:sz="4" w:color="D9D9D9"/></w:tblBorders>' : "") +
+    "</w:tblPr><w:tblGrid>" + widths.map((w) => `<w:gridCol w:w="${w}"/>`).join("") + "</w:tblGrid><w:tr><w:trPr><w:cantSplit/></w:trPr>" +
+    widths.map((w, k) => `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/></w:tcPr>${cells[k] || "<w:p/>"}</w:tc>`).join("") + "</w:tr></w:tbl>";
+  let out = "";
+  for (const part of p.parts) {
+    if (part.t === "heading") out += para(part.text, { style: "Heading1" });
+    else if (part.t === "text") out += para(part.text);
+    else if (part.t === "bullets") { for (const item of listItems(part.block)) out += para(item, { style: "ListBullet", bullet: true }); }
+    else if (part.t === "glance") {
+      out += para("Findings at a glance", { style: "Heading1" });
+      for (const e of part.entries) {
+        const refs = photoRefs(e.photoNumbers);
+        out += para("", { style: "ListBullet", bullet: true, keepNext: e.items.length > 0, runs: runs(e.heading, { bold: true }) + (refs ? runs(`  ·  ${refs}`, { color: META_INK }) : "") });
+        for (const item of e.items) out += para(item, { style: "ListBullet", bullet: true, level: 1 });
+      }
+    } else if (part.t === "photos" && preset === "insurance") {
+      for (const c of part.cells) {
+        // Evidence N, then the photo with its caption and capture details beside it (or under it, full width).
+        const facts = evidenceFacts(c.photo, m.job), cap = String(c.block.text || "").trim();
+        const pictureXml = await photoXml(c, fullWidth ? 7.0 : 4.2, fullWidth ? 5.9 : 4.15);
+        if (!pictureXml) continue;
+        out += para(`Evidence ${c.number}`, { style: "Heading2", before: 240 });
+        const details = (cap ? para(cap, { after: 100 }) : "") +
+          facts.map(([k, v]) => para(k, { style: "Metadata", after: 0, keepNext: true }) + para(v, { size: CAPTION_SZ, after: 80 })).join("");
+        if (fullWidth) out += pictureXml + details;
+        else {
+          const left = Math.trunc(TEXT_W * 0.62);
+          out += table([left, TEXT_W - left], [pictureXml.replace("<w:keepNext/>", ""), details], true);
+        }
+      }
+    } else if (part.t === "photos") {
+      const cells = [];
+      for (const c of part.cells) {
+        const pictureXml = await photoXml(c, boxW, boxH);
+        if (!pictureXml) continue;
+        const cap = String(c.block.text || "").trim();
+        cells.push((c.label != null ? para(c.label, { bold: true, size: CAPTION_SZ, color: "404040", keepNext: true, after: 40 }) : "") + pictureXml +
+          para(`Photo ${c.number}` + (cap ? ` · ${cap}` : ""), { style: "Caption" }) + para(stampFor(c), { style: "Metadata" }));
+      }
+      // Two equal cells to a row, the last photo alone at the same width on the left; one column when full width.
+      if (fullWidth) out += cells.join("");
+      else for (let k = 0; k < cells.length; k += cols) out += table(Array(cols).fill(cell), cells.slice(k, k + cols));
+    }
+    // "other" (an estimate): the office does not print estimates yet.
+  }
+  return out;
 }
 
 // Writes the Word file from the PDF's model (make.js `model`). Returns { files, title } where files are the zip's parts.
@@ -165,27 +225,52 @@ export async function parts(m, assets) {
 
   const jobName = String((m.job && m.job.name) || "").trim();
   const split = !!jobName && printedTitle.startsWith(jobName + " · ") && printedTitle.length > jobName.length + 3;
+  const preset = m.preset ? m.preset.preset : null;
+  let hasLogo = false;
   if (m.logo) {
     const a = assets.map.get(m.logo.key);
     if (a && a.blob) {
       const [rel, ratio] = addMedia(new Uint8Array(await a.blob.arrayBuffer()), true, a.w, a.h); pic += 1;
-      body += picture(rel, pic, Math.min(1.6, 0.6 / ratio), ratio);
+      body += picture(rel, pic, Math.min(1.6, (preset ? 0.5 : 0.6) / ratio), ratio);
+      hasLogo = true;
     }
   }
-  if (company.trim()) body += para(company, { bold: true, color: accent, size: META_SZ, caps: true, after: 60 });
+  // A preset prints the logo, or the company's name when there is no logo.
+  if (company.trim() && (!preset || !hasLogo)) body += para(company, { bold: true, color: accent, size: META_SZ, caps: true, after: 60 });
   body += para(split ? printedTitle.slice(jobName.length + 3) : printedTitle, { style: "Title" });
   if (split) body += para(jobName, { style: "Subtitle" });
   const facts = [["Address", (m.job && m.job.address) || ""], ["Date", m.dateLong], ["Prepared by", m.preparedBy || ""], ["Client", (m.job && m.job.contactName) || ""]]
     .filter((f) => String(f[1]).trim());
+  if (preset) {
+    // The job's details as stacked labels in a plain two-column table that wraps, as on the PDF.
+    const details = ["Address", "Date", "Client", "Prepared by"].map((k) => facts.find((f) => f[0] === k)).filter(Boolean);
+    if (details.length) {
+      const cell = TEXT_W / 2;
+      body += `<w:tbl><w:tblPr><w:tblW w:w="${TEXT_W}" w:type="dxa"/><w:tblLayout w:type="fixed"/>` +
+        '<w:tblBorders><w:top w:val="single" w:sz="4" w:color="D9D9D9"/><w:bottom w:val="single" w:sz="4" w:color="D9D9D9"/></w:tblBorders>' +
+        '<w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr>' +
+        `<w:tblGrid><w:gridCol w:w="${cell}"/><w:gridCol w:w="${cell}"/></w:tblGrid>`;
+      for (let k = 0; k < details.length; k += 2) {
+        body += "<w:tr><w:trPr><w:cantSplit/></w:trPr>";
+        for (let c = 0; c < 2; c++) {
+          const f = details[k + c];
+          body += `<w:tc><w:tcPr><w:tcW w:w="${cell}" w:type="dxa"/></w:tcPr>` + (f ? para(f[0], { style: "Metadata", before: 80, after: 0 }) + para(f[1], { after: 80 }) : "<w:p/>") + "</w:tc>";
+        }
+        body += "</w:tr>";
+      }
+      body += "</w:tbl>";
+    }
+  }
   // The facts as stacked "Label: value" lines that wrap, the labels in bold.
-  if (facts.length) body += '<w:p><w:pPr><w:spacing w:after="160"/></w:pPr>' +
+  else if (facts.length) body += '<w:p><w:pPr><w:spacing w:after="160"/></w:pPr>' +
     facts.map((f, k) => (k > 0 ? "<w:r><w:br/></w:r>" : "") + runs(`${f[0]}: `, { bold: true, size: CAPTION_SZ }) + runs(f[1], { size: CAPTION_SZ })).join("") + "</w:p>";
   body += para(NOTE, { style: "Metadata" });
+  if (preset) body += await presetBody(m, assets, blocks, () => ++pic, addMedia);
 
   // Photo numbers: counted over the photos the copy prints, so a photo whose picture could not be read keeps its number.
   const numbers = new Map();
   { let n = 0; for (const b of blocks) if (b.kind === "photo") numbers.set(b, ++n); }
-  const rest = blocks.filter((b) => b.kind !== "title" && b.kind !== "meta");
+  const rest = preset ? [] : blocks.filter((b) => b.kind !== "title" && b.kind !== "meta");
   for (let i = 0; i < rest.length; i++) {
     const b = rest[i], t = String(b.text || "").trim();
     if (b.kind === "heading") { if (t) body += para(t, { style: "Heading1" }); }
@@ -262,7 +347,7 @@ export async function parts(m, assets) {
     `<dc:title>${esc(printedTitle)}</dc:title>${hasHeader ? `<dc:creator>${esc(company)}</dc:creator>` : ""}</cp:coreProperties>`;
 
   const files = [["[Content_Types].xml", types], ["_rels/.rels", rels], ["docProps/core.xml", core], ["word/document.xml", document],
-    ["word/_rels/document.xml.rels", docRels], ["word/styles.xml", styles(accent)], ["word/numbering.xml", numbering(accent)], ["word/footer1.xml", footer(printedTitle)]];
+    ["word/_rels/document.xml.rels", docRels], ["word/styles.xml", styles(accent)], ["word/numbering.xml", numbering(accent, !!preset)], ["word/footer1.xml", footer(printedTitle)]];
   if (hasHeader) files.push(["word/header1.xml", header(company.trim())], ["word/header2.xml", header("")]);
   for (const [name, bytes] of media) files.push([`word/media/${name}`, bytes]);
   return { files, title: printedTitle };
