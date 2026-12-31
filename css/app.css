@@ -644,3 +644,5 @@ a.share-row { text-decoration: none; }
 .final-preview { width: 100%; height: min(60vh, 640px); border: 1px solid var(--outline-v); border-radius: 12px; background: var(--surface); }
 .delivered { margin-bottom: 16px; }
 .delivered h2 { display: flex; align-items: center; gap: 8px; }
+/* "Test" under the logo on the test copy, after sign-in too. */
+.rail-test { align-self: center; margin: 4px 0 8px; min-height: 24px; padding: 0 8px; }
