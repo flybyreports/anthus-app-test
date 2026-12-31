@@ -3,11 +3,30 @@
 
 // Keys match the phones, so a report's look travels between the office and the phones.
 export const STYLES = [
-  { key: "classic", label: "Classic band", note: "Color header, photos two across" },
+  { key: "classic", label: "Classic", note: "Color header, photos two across" },
   { key: "sheet", label: "Field sheet", note: "Compact, photos three across" },
-  { key: "photo", label: "Photo-led", note: "Numbered sections, each beside its photos" },
+  { key: "photo", label: "Photo focused", note: "Sections beside their photos" },
 ];
 export const isStyle = (s) => STYLES.some((x) => x.key === s);
+
+// The Step 2 presets (owner's brief, 30 Dec 2026; ReportPreset.kt on Android, ReportPreset.swift on the iPhone): a
+// layout only, drawn from the same report. A report stores one in its synced `style` as its key, or its key followed by
+// "-full-width" (one photo to a line). Any other value ("classic", "sheet", "photo", none, or a word a newer app writes)
+// is not a preset. Only the report's own `style` chooses a preset; the company's usual style is one of the three above.
+export const PRESETS = [
+  { key: "photo-report", label: "Photo report", note: "Two photos across, details under each" },
+  { key: "inspection", label: "Inspection report", note: "Findings at a glance, then each section" },
+  { key: "insurance", label: "Insurance documentation", note: "Large evidence photos with their details" },
+];
+export const FULL_WIDTH = "-full-width";
+// "inspection-full-width" -> { preset: "inspection", fullWidth: true, style: "inspection-full-width" }; null when not a preset.
+export function presetChoice(style) {
+  if (typeof style !== "string") return null;
+  const s = style.trim(), full = s.endsWith(FULL_WIDTH), key = full ? s.slice(0, -FULL_WIDTH.length) : s;
+  return PRESETS.some((p) => p.key === key) ? { preset: key, fullWidth: full, style: key + (full ? FULL_WIDTH : "") } : null;
+}
+// The looks Preview offers, in the phones' order: the presets first, then the three earlier looks.
+export const LOOKS = [...PRESETS, ...STYLES];
 
 // What a report's cover page shows. Saved on the report as a small piece of JSON (same keys as the phones).
 // `noPhoto` is true when someone chose "No cover photo" in the app (see the cover photo rule in layout.js).

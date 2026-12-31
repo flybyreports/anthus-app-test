@@ -6,7 +6,7 @@ import { api } from "../api.js";
 import { photoLedHeader } from "../config.js";
 import { store, team, report, job, photo, blocksOf, photosOf, signoffIsOld } from "../store.js";
 import { layout, PAGE, ASCENT } from "./layout.js";
-import { styleFor, coverFor, companyName } from "./look.js";
+import { styleFor, coverFor, companyName, presetChoice } from "./look.js";
 
 const FONT_FILES = { regular: "Roboto-Regular.ttf", semibold: "Roboto-Medium.ttf", bold: "Roboto-Bold.ttf" };
 export const FONT_FAMILY = "Flyby Report";
@@ -71,20 +71,30 @@ function meters(lat1, lon1, lat2, lon2) {
 // `client`: the line the phones print under a photo in a client copy since 30 Dec 2026 (SitePhoto.clientPhotoLine on
 // both phones): a photo with no place recorded says nothing about it, and the coordinates are plain decimals
 // ("37.80440, -122.27120"). The Word copy (docx.js) prints that line, as the phones' Word copies do.
-function stampText(p, j, client = false) {
+// `pinRule` (the Step 2 presets, as both phones' clientPhotoLine): "On site ✓" only against a pin a person set (see pinFromCapture).
+function stampText(p, j, client = false, pinRule = false) {
   const d = p.data, parts = [];
   const lat = num(d.latitude), lon = num(d.longitude), jlat = j ? num(j.data.latitude) : null, jlon = j ? num(j.data.longitude) : null;
   if (d.area) parts.push(d.area); else if (num(d.heading) !== null) parts.push(facing(d.heading));
   const taken = Number(d.takenAt) || p.updatedAt || 0;
   if (taken) parts.push(`${dateShort(taken)} at ${clock(taken)}`);
   if (lat === null || lon === null) { if (!client) parts.push("Location not recorded"); }
-  else if (jlat !== null && jlon !== null && meters(lat, lon, jlat, jlon) < 200) parts.push("On site ✓");
+  else if (jlat !== null && jlon !== null && meters(lat, lon, jlat, jlon) < 200 && !(pinRule && pinFromCapture(j))) parts.push("On site ✓");
   let s = parts.join(" · ");
   if (d.videoFileName) s = "Video still · " + s;
   if (lat !== null && lon !== null) s += " · " + (client ? `${lat.toFixed(5)}, ${lon.toFixed(5)}` : coordinateText(lat, lon));
   return s;
 }
 const displayName = (p) => p.data.annotatedFileName || p.data.fileName || "";
+// True when the job's pin was only taken from a photo, so it proves nothing about the site (the phones' PinSource): the
+// job's own `pinSource` when it is one the apps know, otherwise "address" for a job with an address, "capture" for one
+// with only a pin.
+function pinFromCapture(j) {
+  if (!j) return false;
+  const src = ["address", "manual", "capture"].includes(j.data.pinSource) ? j.data.pinSource
+    : String(j.data.address || "").trim() ? "address" : num(j.data.latitude) !== null && num(j.data.longitude) !== null ? "capture" : null;
+  return src === "capture";
+}
 
 // ---- Pictures ----
 // key -> { bitmap, w, h, blob }. Kept while the preview is open, so changing the style does not fetch them again.
@@ -150,7 +160,13 @@ export async function model(reportId, assets, choice = {}) {
 
   const info = (p) => {
     const name = displayName(p), a = name ? assets.map.get(name) : null;
-    return { id: p.id, key: a ? name : null, w: a ? a.w : 0, h: a ? a.h : 0, tags: Array.isArray(p.data.tags) ? p.data.tags : [], area: p.data.area || "", stamp: stampText(p, j), clientLine: stampText(p, j, true) };
+    const taken = Number(p.data.takenAt) || p.updatedAt || 0;
+    return { id: p.id, key: a ? name : null, w: a ? a.w : 0, h: a ? a.h : 0, tags: Array.isArray(p.data.tags) ? p.data.tags : [], area: p.data.area || "", stamp: stampText(p, j), clientLine: stampText(p, j, true),
+      // For the Step 2 presets (preset.js): the client line with the phones' pin rule, and what Insurance documentation spells out.
+      presetLine: stampText(p, j, true, true), takenText: taken ? `${dateShort(taken)}, ${clock(taken)}` : "",      // "Dec 24, 2026, 12:30 PM", as both phones spell it out video: !!p.data.videoFileName,
+      lat: num(p.data.latitude), lon: num(p.data.longitude), accuracy: num(p.data.accuracy), heading: num(p.data.heading),
+      toJob: j && num(p.data.latitude) !== null && num(p.data.longitude) !== null && num(j.data.latitude) !== null && num(j.data.longitude) !== null
+        ? meters(p.data.latitude, p.data.longitude, j.data.latitude, j.data.longitude) : null };
   };
   const missing = blocks.filter((b) => b.kind === "photo" && !(b.rec && assets.map.get(displayName(b.rec)))).length;
   // "Prepared by": the name on the report's details line when it has one; otherwise the person making this PDF (the phone's rule).
@@ -175,7 +191,10 @@ export async function model(reportId, assets, choice = {}) {
     reportTitle: d.title || "", reportType: d.reportType || "", dateShort: dateShort(created), dateLong: dateLong(created),
     style: styleFor(own, look), cover, coverOwn: typeof own.cover === "string" && !!own.cover, coverPhotoID: d.coverPhotoID || "",
     company, colour: look.colour, preparedBy,
-    job: j ? { name: j.data.name || "", address: j.data.address || "", contactName: j.data.contactName || "" } : null,
+    job: j ? { name: j.data.name || "", address: j.data.address || "", contactName: j.data.contactName || "",
+      lat: num(j.data.latitude), lon: num(j.data.longitude), pinFromCapture: pinFromCapture(j) } : null,
+    // A Step 2 preset, when the report's own style is one (look.js presetChoice); null prints the classic looks as before.
+    preset: presetChoice(own.style),
     jobPhotos: coverRec ? { [coverRec.id]: info(coverRec) } : {},
     blocks: blocks.map((b) => ({ kind: b.kind, text: b.text, items: b.items, photo: b.rec ? info(b.rec) : null })),
     photoLedHeader,      // an experiment, "today" unless asked for on localhost (see config.js)
@@ -226,6 +245,15 @@ export async function make(m, assets) {
     let w = widths.get(k);
     if (w === undefined) { w = font[weight].widthOfTextAtSize(s, 1000) / 1000; widths.set(k, w); }
     return w * size;
+  };
+  // What the fonts can print: the Step 2 presets leave out letters Roboto has no shape for (emoji), instead of printing
+  // an empty box. (The three earlier looks print as they always have.)
+  const faces = Object.values(font).map((f) => f && f.embedder && f.embedder.font).filter((f) => f && typeof f.hasGlyphForCodePoint === "function");
+  measure.printable = (s) => {
+    if (faces.length < 3) return s;
+    const kept = [...s].filter((ch) => ch === "\n" || ch === "✓" || /\s/.test(ch) || faces.every((f) => f.hasGlyphForCodePoint(ch.codePointAt(0)))).join("");
+    // Where something was left out, the spaces around it become one.
+    return kept.length === s.length ? s : kept.replace(/[\uFE0E\uFE0F\u200D]/g, "").replace(/ {2,}/g, " ").replace(/ +$/gm, "");
   };
   const pages = layout(m, measure);
 

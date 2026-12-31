@@ -14,6 +14,7 @@
 // All numbers are points from the top left corner of the page.
 
 import { parse, hex, ink, textOn, tint, STANDARD } from "./look.js";
+import { plan, visible, presetHeader, presetBody } from "./preset.js";
 
 export const PAGE = { w: 612, h: 792 };
 // The phone sets its text in the iPhone's system font. Its line is 1.193 times the type size, with the baseline
@@ -43,15 +44,16 @@ export function layout(m, measure) {
     return parts.reduce((sum, p) => sum + (p ? measure(p, size, weight) : 0), 0) + (parts.length - 1) * CHECK * size;
   };
   const attr = (s, size, o = {}) => ({ s: clean(s), size, weight: o.weight || "regular", color: o.color || BLACK, kern: o.spaced ? size * 0.08 : 0,
-    center: !!o.center, spacing: o.spacing ?? 2, alpha: o.alpha ?? 1 });
+    center: !!o.center, spacing: o.spacing ?? 2, alpha: o.alpha ?? 1, keepMinus: !!o.keepMinus });
   const wide = (s, a) => width(s, a.size, a.weight) + a.kern * [...s].length;
   function wrap(a, w) {
     if (a.wrapped === w) return a.lines;
     const out = [];
     for (const para of a.s.split("\n")) {
-      // A line may end after a space or after a hyphen inside a word.
+      // A line may end after a space or after a hyphen inside a word. `keepMinus` (the presets): a hyphen that starts a
+      // word, the minus of "-122.27120", stays with it.
       let line = "";
-      for (let token of para.match(/[^\s-]*-+(?=[^\s-])|\S+\s*|\s+/g) || []) {
+      for (let token of para.match(a.keepMinus ? /[^\s-]+-+(?=[^\s-])|\S+\s*|\s+/g : /[^\s-]*-+(?=[^\s-])|\S+\s*|\s+/g) || []) {
         if (wide((line + token).trimEnd(), a) <= w) { line += token; continue; }
         if (line.trim()) { out.push(line.trimEnd()); line = ""; }
         while (wide(token.trimEnd(), a) > w && [...token].length > 1) {      // one word wider than the line: broken by letter
@@ -305,9 +307,61 @@ export function layout(m, measure) {
     if (cover.date) centred(attr(m.dateLong, 10.5, { color: MUTED, center: true }), 0);
   }
 
+  // ---- A Step 2 preset (preset.js), when the report's own style is one: its header and body, drawn with these helpers ----
+  // Words in two styles on shared lines (Findings at a glance: the heading in bold, its photo numbers muted).
+  function richLines(runs, size, w) {
+    const tokens = [];
+    for (const r of runs) {
+      const a = attr(printable(r.s), size, { weight: r.weight, color: r.color });
+      for (let s of a.s.match(/\S+\s*|\s+/g) || []) {
+        while (wide(s.trimEnd(), a) > w && [...s].length > 1) {      // one word wider than the line: broken by letter
+          const chars = [...s];
+          let n = chars.length - 1;
+          while (n > 1 && wide(chars.slice(0, n).join(""), a) > w) n--;
+          tokens.push({ s: chars.slice(0, n).join(""), a });
+          s = chars.slice(n).join("");
+        }
+        tokens.push({ s, a });
+      }
+    }
+    const lineWidth = (l) => l.reduce((sum, t, i) => sum + wide(i === l.length - 1 ? t.s.trimEnd() : t.s, t.a), 0);
+    const lines = [];
+    let cur = [];
+    for (const t of tokens) {
+      if (!cur.length && !t.s.trim() && lines.length) continue;            // no line starts with a space
+      if (!cur.length || lineWidth([...cur, t]) <= w) { cur.push(t); continue; }
+      lines.push(cur);
+      cur = t.s.trim() ? [t] : [];
+    }
+    if (cur.length) lines.push(cur);
+    return lines;
+  }
+  const linesHeight = (n, size) => (n ? Math.ceil(n * size * LINE + (n - 1) * 2) : 0);
+  function drawRich(lines, size, x0, top) {
+    lines.forEach((l, i) => {
+      let x = x0;
+      const segs = [];
+      l.forEach((t, k) => {
+        const s = k === l.length - 1 ? t.s.trimEnd() : t.s;
+        if (segs.length && segs[segs.length - 1].a === t.a) segs[segs.length - 1].s += s; else segs.push({ s, a: t.a });
+      });
+      for (const g of segs) { if (g.s) put(g.s, x, top + i * (size * LINE + 2), g.a); x += wide(g.s, g.a); }
+    });
+  }
+  const printable = measure.printable || ((s) => s);
+  const presetDraw = () => ({
+    margin, contentWidth, bottom, gap, brand, muted: MUTED, ascent: ASCENT, job,
+    get y() { return y; }, set y(v) { y = v; },
+    ensure, height, draw, drawAt, picture, words, richLines, linesHeight, drawRich,
+    attr: (s, size, o = {}) => attr(printable(String(s ?? "")), size, { ...o, keepMinus: true }), text: (s, size, o) => text(printable(String(s ?? "")), size, { ...o, keepMinus: true }),
+    line: (top) => line(top), push: (op) => ops.push(op),
+  });
+
   // ---- First page header, by style ----
   newPage();
-  if (style === "classic") {
+  const preset = m.preset ? presetDraw() : null;
+  if (preset) presetHeader(m, preset, title, subline, meta);
+  else if (style === "classic") {
     const tA = attr(title, 22, { weight: "bold", color: onBand });
     const tW = contentWidth - logoRoom;
     const bandH = Math.max(34 + height(tA, tW) + 20, logo ? 84 : 0);
@@ -440,7 +494,8 @@ export function layout(m, measure) {
   const body = blocks.filter((b) => b.kind !== "title" && b.kind !== "meta");
   const photoRun = (from) => { let n = 0; while (from + n < body.length && body[from + n].kind === "photo") n++; return n; };
   let sectionNo = 0;
-  for (let bi = 0; bi < body.length; bi++) {
+  if (preset) presetBody(plan(m.preset.preset, visible(blocks)), m.preset.preset, m.preset.fullWidth, preset);
+  for (let bi = 0; !preset && bi < body.length; bi++) {
     const b = body[bi];
     if (b.kind === "heading") {
       const t = trimmed(b.text);
