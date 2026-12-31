@@ -11,7 +11,7 @@
 <!-- Only this folder's own code runs here. The page may talk to the Anthus service (and, for development, a
      service on this computer); photos and PDFs are shown from memory (blob:). The PDF library and report fonts are this
      folder's own copies (vendor/). -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' blob: data:; media-src blob:; frame-src blob:; connect-src 'self' https://flyby-team.boogli.workers.dev https://anthus-staging.boogli.workers.dev http://localhost:* http://127.0.0.1:*; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' https://fonts.googleapis.com https://accounts.google.com/gsi/style; font-src 'self' https://fonts.gstatic.com; img-src 'self' blob: data:; media-src blob:; frame-src blob: https://accounts.google.com/gsi/; connect-src 'self' https://accounts.google.com/gsi/ https://flyby-team.boogli.workers.dev https://anthus-staging.boogli.workers.dev http://localhost:* http://127.0.0.1:*; base-uri 'none'; form-action 'none'">
 <title>Anthus · Office</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
