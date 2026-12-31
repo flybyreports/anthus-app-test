@@ -515,6 +515,8 @@ a.share-row { text-decoration: none; }
 /* Material 3 switch: 52 x 32 track; off, an outlined track with a 16px handle; on, a primary track with a 24px handle */
 .switch { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 56px; padding: 8px 16px; border: 1px solid var(--card-line); border-radius: var(--radius); background: var(--card); cursor: pointer; }
 .switch-words { display: grid; gap: 4px; }
+.footer-form { display: grid; gap: 12px; margin-top: 16px; }
+.footer-form .actions { margin-top: 4px; }
 .switch-name { font: var(--title-medium); letter-spacing: var(--ls-title-medium); }
 .switch input { position: absolute; right: 16px; top: 50%; width: 52px; height: 32px; margin: -16px 0 0; opacity: 0; cursor: pointer; }
 .switch-track { position: relative; flex: none; width: 52px; height: 32px; border-radius: 16px; border: 2px solid var(--outline); background: var(--surface-highest); }
