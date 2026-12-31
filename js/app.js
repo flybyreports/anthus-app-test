@@ -124,15 +124,23 @@ function leave(message) {
 // The Anthus logo: the site's wordmark (icons/anthus-wordmark.svg, drawn in the text color by the style sheet) and its ™.
 const logo = () => h("span", { class: "logo", role: "img", "aria-label": "Anthus" }, h("span", { class: "logo-word" }), h("span", { class: "logo-tm", "aria-hidden": "true", text: "™" }));
 // One step on its own card. `title` is the browser tab's title; reading starts at the step's first field, or at its
-// heading when it has none (`focus`).
+// heading when it has none (`focus`). The Anthus Office brand sits above the card, centered, so the step's heading is
+// the card's one main heading; help sits below it (owner's sign-in brief, 31 Dec).
 function card(...inside) {
   app.textContent = "";
   add(app, h("main", { class: "entry" },
-    h("div", { class: "entry-card" },
-      h("p", { class: "brand" }, logo(), !SIGNUP_PAGE && h("span", { class: "brand-office", text: "Office" }),
-        onTestServer && h("span", { class: "chip chip-test", title: "This copy of the page uses the test server, not the real one." }, "Test server")),
-      ...inside),
+    h("p", { class: "brand" }, logo(), !SIGNUP_PAGE && h("span", { class: "brand-office", text: "Office" }),
+      onTestServer && h("span", { class: "chip chip-test", title: "This copy of the page uses the test server, not the real one." }, "Test server")),
+    h("div", { class: "entry-card" }, ...inside),
     h("p", { class: "entry-foot" }, "Need help? ", h("a", { href: `mailto:${CONTACT}`, text: CONTACT }))));
+}
+// A button that is waiting on the service: it says so, with a small spinner, and can't be pressed twice.
+// Returns what puts it back.
+function waiting(button, label) {
+  const was = [...button.childNodes];
+  button.disabled = true; button.classList.add("is-busy"); button.setAttribute("aria-busy", "true");
+  button.replaceChildren(h("span", { class: "spinner", "aria-hidden": "true" }), label);
+  return () => { button.replaceChildren(...was); button.classList.remove("is-busy"); button.removeAttribute("aria-busy"); button.disabled = false; };
 }
 function titled(title) { document.title = `${title} · Anthus`; }
 function focusFirst(el) { (el || app.querySelector("h1"))?.focus(); }
@@ -169,12 +177,13 @@ function askEmail(mode, message) {
     ev.preventDefault();
     const value = email.value.trim();
     if (!EMAIL.test(value)) return wrong(email, err, "Enter your email address, like you@company.com.");
-    button.disabled = true; wrong(email, err, "");
+    wrong(email, err, "");
+    const done = waiting(button, "Sending code");
     try { const got = await api.start(value); enterCode(mode, value, isLocal ? got.devCode : ""); }
     catch (e) {
       // A code was sent moments ago (the 30-second wait): that code still works, so go straight to entering it.
       if (/just sent/.test(e.message || "")) return enterCode(mode, value, "", "A code was sent to this address a moment ago. Enter it here, or send a new one when the button allows.");
-      wrong(email, err, e.message); button.disabled = false;
+      done(); wrong(email, err, e.message);
     }
   } },
     fieldBox("email", signup ? "Work email" : "Email address", email), err, button);
@@ -183,7 +192,7 @@ function askEmail(mode, message) {
     message && h("p", { class: "note", role: "status" }, icon("lock"), message),
     h("p", { class: "muted", text: signup
       ? "Start with your work email address. We'll send you a six-digit sign-in code. No password needed. Your first job and first complete report are free."
-      : "Use the same email address you use in the Anthus app. We'll send you a six-digit sign-in code. No password needed." }),
+      : "Enter your Anthus account email. We'll send you a six-digit sign-in code. No password needed." }),
     form,
     h("p", { class: "entry-switch" }, signup ? "Already use Anthus? " : "New to Anthus? ",
       h("a", { href: signup ? OFFICE_HOME : SIGNUP_HOME, id: signup ? "to-signin" : "to-signup", text: signup ? "Sign in" : "Create your company" })));
@@ -204,7 +213,8 @@ function enterCode(mode, email, devCode, note = "") {
     if (value.length !== 6) return wrong(code, err, "Enter the six-digit code from the email.");
     if (button.disabled) return;
     lastTried = value;
-    button.disabled = true; wrong(code, err, "");
+    wrong(code, err, "");
+    const done = waiting(button, mode === "signup" ? "Checking code" : "Signing in");
     try {
       const got = await api.verify(email, value);
       setToken(got.token); saveToken(got.token); saveUntil(got.expires);
@@ -214,7 +224,7 @@ function enterCode(mode, email, devCode, note = "") {
       // Each new code replaces the one before it, so the usual cause is a code from an earlier email (owner's review, 31 Dec).
       const why = /isn't right/.test(e.message || "") ? "Use the code from your newest email. Earlier codes no longer work."
         : /expired/.test(e.message || "") ? "That code has expired or was tried too many times. Send a new code and use the one in the newest email." : e.message;
-      wrong(code, err, why); button.disabled = false; code.select();
+      done(); wrong(code, err, why); code.select();
     }
   };
   // Pasting the email's text (or just the code) fills in the six digits and goes on by itself, as on the phones.
@@ -298,7 +308,8 @@ function nameCompany() {
     ev.preventDefault();
     if (name && !name.value.trim()) return wrong(name, err, "Enter your name.");
     if (!company.value.trim()) return wrong(company, err, "Enter your company's name.");
-    button.disabled = true; button.textContent = "Creating…"; wrong(name, err, ""); wrong(company, err, "");
+    wrong(name, err, ""); wrong(company, err, "");
+    const done = waiting(button, "Creating company");
     try {
       if (name) takeSession(await api.setName(name.value.trim()));
       // Asked first, so a second click, a second tab or a retry after a dropped connection never makes two companies.
@@ -315,7 +326,7 @@ function nameCompany() {
       welcome();
     } catch (e) {
       if (e.kind === "signedout") return leave(signedOutWords());
-      wrong(null, err, e.message); button.disabled = false; button.textContent = "Create company";
+      done(); wrong(null, err, e.message);
     }
   } },
     name && fieldBox("name", "Your name", name, "Shown to your team and on reports."),
