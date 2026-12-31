@@ -197,11 +197,11 @@ function estimateXml(m, b) {
       : para(left, { ...run, ...space });
     return "<w:tr><w:trPr><w:cantSplit/></w:trPr>" + cell(itemW, leftXml) + cell(AMOUNT_W, para(right, { ...run, ...space, align: "right" })) + "</w:tr>";
   };
-  // A long estimate (more than 15 items, about where the PDF's runs past a page) starts with a column header row,
-  // "Item" and "Amount" in the muted label style, marked to repeat at the top of each page the table runs on to.
-  let rows = e.items.length > 15 ? '<w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>' +
+  // Every estimate starts with a column header row, as the phones print it: "Item" and "Amount" in the muted label
+  // style, marked to repeat at the top of each page the table runs on to.
+  let rows = '<w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>' +
     `<w:tc><w:tcPr><w:tcW w:w="${itemW}" w:type="dxa"/><w:tcBorders>${RULE}</w:tcBorders></w:tcPr>${para("Item", { style: "Metadata", before: 0, after: 40, keepNext: true })}</w:tc>` +
-    `<w:tc><w:tcPr><w:tcW w:w="${AMOUNT_W}" w:type="dxa"/><w:tcBorders>${RULE}</w:tcBorders></w:tcPr>${para("Amount", { style: "Metadata", before: 0, after: 40, keepNext: true, align: "right" })}</w:tc></w:tr>` : "";
+    `<w:tc><w:tcPr><w:tcW w:w="${AMOUNT_W}" w:type="dxa"/><w:tcBorders>${RULE}</w:tcBorders></w:tcPr>${para("Amount", { style: "Metadata", before: 0, after: 40, keepNext: true, align: "right" })}</w:tc></w:tr>`;
   e.items.forEach((it, n) => { rows += row(it.what, t.amounts[n] !== null ? money(t.amounts[n]) : "", { sub: itemSub(e, it), rule: true }); });
   const small = { size: CAPTION_SZ, color: META_INK };
   if (t.hasTax || t.hasDiscount) rows += row("Subtotal", money(t.subtotal), small);
