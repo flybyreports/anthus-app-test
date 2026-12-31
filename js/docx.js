@@ -87,6 +87,21 @@ function centerSingle(pictureXml) {
   return { picture: pictureXml.replace("</w:pPr>", '<w:jc w:val="center"/></w:pPr>'), o: { align: "center", inset } };
 }
 
+// The document so far with its last paragraph (in a table, the last one of its last row) set to keep with the next.
+function keepLastWithNext(xml) {
+  const at = Math.max(xml.lastIndexOf("<w:p>"), xml.lastIndexOf("<w:p "));
+  if (at < 0) return xml;
+  const end = xml.indexOf("</w:p>", at);
+  const p = xml.slice(at, end);
+  if (p.includes("<w:keepNext/>")) return xml;
+  let q;
+  if (p.includes("<w:pPr>")) {
+    const style = /^<w:p[^>]*><w:pPr>(<w:pStyle [^>]*\/>)?/.exec(p);
+    q = style ? p.slice(0, style[0].length) + "<w:keepNext/>" + p.slice(style[0].length) : p;
+  } else q = p.replace(/^<w:p([^>]*)>/, "<w:p$1><w:pPr><w:keepNext/></w:pPr>");
+  return xml.slice(0, at) + q + xml.slice(end);
+}
+
 // ---- Pieces of the document, as the phone writes them ----
 function runs(text, o = {}) {
   return String(text).split("\n").map((line, i) => {
@@ -420,6 +435,9 @@ export async function parts(m, assets) {
   // The optional report footer (owner's report review, 31 Dec 2026): the company's contact details that are set, at the
   // end. No QR code in the Word copy.
   if (m.footer && m.footer.details.length) {
+    // The line never goes alone onto a page of its own: the last paragraph before it keeps with the next, so Word and
+    // Google Docs move the line with the last block (an estimate's rows already keep with each other).
+    body = keepLastWithNext(body);
     // (A thin rule above the first line: pBdr sits before spacing in the paragraph's properties, as Word expects.)
     // Always one compact line, "Company · phone · email · website" (owner, 31 Dec 2026): the Word copy never has a QR code,
     // so it prints as the PDF does without a client link.
