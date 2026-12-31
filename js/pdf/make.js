@@ -254,7 +254,7 @@ async function footerFor(t, share) {
     } catch { qr = null; }      // no code rather than a wrong one; the contact details still print
   }
   if (!details.length && !qr) return null;
-  // `company`: the name for the one-line form in the page foot (layout.js), used when the block would need a page of its own.
+  // `company`: the name that starts the compact one-line form, printed when there is no client link (layout.js, docx.js).
   return { details, fields: { phone: String(f.phone || "").trim(), email: String(f.email || "").trim(), website: String(f.website || "").trim() }, link: qr ? link : null, qr, company: "" };
 }
 

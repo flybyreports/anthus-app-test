@@ -42,7 +42,23 @@ export function singleInSection(body, i) {
 }
 
 // m: see make.js (`model`). measure(text, size, weight) gives the width of a piece of text in points.
+// The optional report footer's whole block always prints on the last page (owner's follow-up, 31 Dec 2026): when it does
+// not fit under the last words, the report is laid out again with the last complete block on that page (a section, an
+// evidence item, the estimate or the sign-off) moved to a new page, and the footer goes with it. Never a page that
+// holds only the footer, in any look.
 export function layout(m, measure) {
+  const first = layoutOnce(m, measure, {});
+  if (!first.footerMiss) return first;
+  const moved = layoutOnce(m, measure, { breakBefore: first.footerMiss });
+  if (!moved.footerMiss) return moved;
+  // The moved block and the footer are taller than a page together (a block that fills a page): the footer is left out
+  // rather than given a page of its own.
+  return layoutOnce(m, measure, { noFooter: true });
+}
+// The least height a section's only photo may shrink to, rather than move to a new page and leave half a page empty:
+// 25% of the usable page height (owner's follow-up, 31 Dec 2026).
+export const SINGLE_PHOTO_MIN_H = 676 * 0.25;
+function layoutOnce(m, measure, opts) {
   const margin = 50, contentWidth = PAGE.w - margin * 2, bottom = PAGE.h - margin - 16;
   // The company's report color: `band` fills the header, `brand` is the same color made dark enough to read as
   // words on white, `onBand` is the color of words printed on the header.
@@ -115,6 +131,15 @@ export function layout(m, measure) {
     y = margin;
   }
   const ensure = (h) => { if (y + h > bottom) newPage(); };
+  // Where each complete block starts (a section, an evidence item, the estimate, the sign-off), for the footer's room;
+  // `opts.breakBefore` starts that block on a new page.
+  let blockNo = 0;
+  const blockStarts = [];
+  function startBlock() {
+    const id = ++blockNo;
+    if (opts.breakBefore === id && y > margin + 1) newPage();
+    blockStarts.push({ id, page: pageNo, y });
+  }
   function text(s, size, o) {
     const w = (o.width ?? contentWidth) - (o.indent || 0);
     const a = attr(s, size, o);
@@ -164,9 +189,14 @@ export function layout(m, measure) {
     ensure(imageH + 6 + textH);
     let x = margin;
     cells.forEach((c, k) => {
-      picture(c, x, y, c.w, c.h);
-      draw(caps[k][0], x, y + imageH + 6, tw(c));
-      draw(caps[k][1], x, y + imageH + 6 + height(caps[k][0], tw(c)) + 2, tw(c));
+      // A section's only photo narrower than the text width (its height capped): centered, its caption centered under
+      // it at the photo's width (owner's follow-up, 31 Dec 2026).
+      const centered = !!c.capW && c.w < contentWidth - 0.5;
+      const px = centered ? margin + (contentWidth - c.w) / 2 : x, tx = centered ? margin + (contentWidth - tw(c)) / 2 : x;
+      if (centered) { caps[k][0].center = true; caps[k][1].center = true; }
+      picture(c, px, y, c.w, c.h);
+      draw(caps[k][0], tx, y + imageH + 6, tw(c));
+      draw(caps[k][1], tx, y + imageH + 6 + height(caps[k][0], tw(c)) + 2, tw(c));
       x += c.w + gap;
     });
     y += imageH + 6 + textH + 16;
@@ -211,7 +241,7 @@ export function layout(m, measure) {
         // The only photo of its section: the full text width, at most 40% of the usable page height, at the left.
         const pw = pb.photo.w || 0, w0 = Math.min(contentWidth, pw ? pw * 72 / SINGLE_DPI : contentWidth);
         const h = Math.min(singleMaxH, w0 * ratio);
-        return [{ cells: [{ ...sized(c, h / ratio, h), capW: Math.min(contentWidth, Math.max(h / ratio, CAPTION_MIN_W)) }], h, small: false, plain: true }];
+        return [{ cells: [{ ...sized(c, h / ratio, h), capW: Math.min(contentWidth, Math.max(h / ratio, CAPTION_MIN_W)) }], h, small: false, plain: true, single: true }];
       }
       if (ratio > 1.1) { const h = Math.min(300, contentWidth * 0.42 * ratio); return [{ cells: [sized(c, h / ratio, h)], h, tall: true, pb }]; }
       const h = Math.min(240, contentWidth * ratio);
@@ -242,12 +272,32 @@ export function layout(m, measure) {
     const r = gridRows(run, across, single)[0];
     if (!r) return 0;
     if (r.tall) { const c = r.cells[0], tw = contentWidth - c.w - 16; return Math.max(c.h, height(attr(c.caption, 11, { weight: "semibold", spacing: 2 }), tw) + 60); }
+    if (r.plain && r.single) return singleNeed(r.cells[0], Math.min(r.h, SINGLE_PHOTO_MIN_H));
     if (r.plain) { const c = r.cells[0], w = c.capW || c.w; return r.h + 6 + height(attr(c.caption, CAPTION_PT, { weight: "semibold", spacing: 1.5 }), w) + 2 + height(attr(c.stamp, STAMP_PT, { color: MUTED, spacing: 1.5 }), w); }
     return r.h * 0.7 + 6 + rowTextH(r.cells, r.h * 0.7, r.small);
+  }
+  // A section's only photo at height h: the room it needs with its caption and stamp (at the photo's width, at least 160 pt).
+  function singleNeed(c, h) {
+    const w = h * c.w / Math.max(c.h, 1), tw = Math.min(contentWidth, Math.max(w, CAPTION_MIN_W));
+    return h + 6 + height(attr(c.caption, CAPTION_PT, { weight: "semibold", spacing: 1.5 }), tw) + 2 + height(attr(c.stamp, STAMP_PT, { color: MUTED, spacing: 1.5 }), tw);
   }
   function photoGrid(run, across, single = false) {
     for (const r of gridRows(run, across, single)) {
       if (r.tall) { tallPhotoBesideWords(r.cells[0], r.pb.photo.tags || [], r.pb.photo.area || ""); continue; }
+      if (r.plain && r.single) {
+        // Before it moves to a new page, the photo shrinks to the room left (shape kept), down to 25% of the usable
+        // page height; it moves only if it still does not fit.
+        const c = r.cells[0], room = bottom - y;
+        let h = r.h;
+        if (singleNeed(c, h) > room && singleNeed(c, Math.min(h, SINGLE_PHOTO_MIN_H)) <= room) {
+          let lo = Math.min(h, SINGLE_PHOTO_MIN_H), hi = h;
+          for (let k = 0; k < 14; k++) { const mid = (lo + hi) / 2; if (singleNeed(c, mid) <= room) lo = mid; else hi = mid; }
+          h = lo;
+        }
+        const w = h * c.w / Math.max(c.h, 1);
+        shapedRow([{ ...c, w, h, capW: Math.min(contentWidth, Math.max(w, CAPTION_MIN_W)) }], false);
+        continue;
+      }
       if (r.plain) { shapedRow(r.cells, false); continue; }
       // A row that misses the foot of the page by a little is made slightly smaller (down to 70%) instead of leaving its
       // heading behind and half a page empty; the room its captions need at that size is counted exactly.
@@ -398,7 +448,7 @@ export function layout(m, measure) {
   }
   const presetDraw = () => ({
     margin, contentWidth, bottom, gap, brand, muted: MUTED, ascent: ASCENT, job,
-    get y() { return y; }, set y(v) { y = v; },
+    get y() { return y; }, set y(v) { y = v; }, startBlock, singleMinH: SINGLE_PHOTO_MIN_H,
     ensure, height, draw, drawAt, picture, words, other, richLines, linesHeight, drawRich,
     attr: (s, size, o = {}) => attr(printable(String(s ?? "")), size, { ...o, keepMinus: true }), text: (s, size, o) => text(printable(String(s ?? "")), size, { ...o, keepMinus: true }),
     line: (top) => line(top), push: (op) => ops.push(op),
@@ -547,28 +597,63 @@ export function layout(m, measure) {
     // Optional items say so and count only when chosen (the approved copy names them).
     const t = printedTotals(e);
     const amountW = 90, leftW = contentWidth - amountW - 12;
-    const row = (left, right, size = 11, o = {}) => {
+    const rowParts = (left, size, o = {}) => {
       const color = o.color || BLACK, weight = o.bold ? "bold" : "regular";
       const l = attr(left, size, { weight, color }), sl = o.sub ? attr(o.sub, 9, { color: MUTED }) : null;
-      const h = height(l, leftW) + (sl ? height(sl, leftW) : 0) + 2;
-      ensure(h + 8);
-      draw(l, margin, y, leftW);
-      if (sl) draw(sl, margin, y + height(l, leftW) + 1, leftW);
-      const r = attr(right, size, { weight, color });
-      drawAt(r, margin + contentWidth - wide(r.s, r), y + size * (1 - ASCENT));      // its baseline a type size below the row's top
-      y += h + 5;
+      return { l, sl, h: height(l, leftW) + (sl ? height(sl, leftW) : 0) + 2, color, weight };
     };
-    ensure(80);
+    const row = (left, right, size = 11, o = {}) => {
+      const p = rowParts(left, size, o);
+      ensure(p.h + 8);
+      draw(p.l, margin, y, leftW);
+      if (p.sl) draw(p.sl, margin, y + height(p.l, leftW) + 1, leftW);
+      const r = attr(right, size, { weight: p.weight, color: p.color });
+      drawAt(r, margin + contentWidth - wide(r.s, r), y + size * (1 - ASCENT));      // its baseline a type size below the row's top
+      y += p.h + 5;
+    };
+    // What it prints, measured first (owner's follow-up, 31 Dec 2026: never a total alone on a page): the title, each item
+    // (its row and the rule under it), the totals, "Good until" and the terms.
+    const titleA = attr("Estimate", 13, { weight: "bold", color: brand }), titleH = 10 + height(titleA, contentWidth) + 8;
+    const itemH = e.items.map((it) => rowParts(it.what, 11, { sub: itemSub(e, it) }).h + 5 + 5);
+    const tails = [];
+    if (t.hasTax || t.hasDiscount) tails.push(["Subtotal", money(t.subtotal), 10, { color: MUTED }]);
+    if (t.hasDiscount) tails.push([discountLabel(e.discount), "-" + money(t.discount), 10, { color: MUTED }]);
+    if (t.hasTax) tails.push([`Tax ${percent(e.taxBasisPoints || 0)}`, money(t.tax), 10, { color: MUTED }]);
+    tails.push(["Total", money(t.total), 13, { bold: true }]);
+    if (hasOptional(e) && e.chosen === null) tails.push(["With all optional items", money(totals(e.items, e.taxBasisPoints, e.discount).total), 10, { color: MUTED }]);
+    const goodA = e.goodUntil ? attr(e.goodUntil, 9.5, { color: MUTED }) : null;
+    const tailH = tails.reduce((sum, [l, , size, o]) => sum + rowParts(l, size, o).h + 5, 0) + (goodA ? height(goodA, contentWidth) + 4 : 0);
+    const sum = (list) => list.reduce((x, v) => x + v, 0);
+    const whole = titleH + sum(itemH) + tailH;
+    // The column header of a long estimate ("Item", "Amount", in the muted label style of "Address" and "Date"), at its
+    // start and again at the top of each page it carries on to.
+    const header = () => {
+      const a = attr("Item", 9.5, { color: MUTED }), r = attr("Amount", 9.5, { color: MUTED });
+      drawAt(a, margin, y); drawAt(r, margin + contentWidth - wide(r.s, r), y);
+      y += 9.5 * LINE + 3; line(y, { width: 0.6 }); y += 5;
+    };
+    const headerH = 9.5 * LINE + 3 + 5;
+    if (whole <= bottom - margin) ensure(whole);           // the title, items, total and "Good until" together when they fit
+    else ensure(titleH + headerH + sum(itemH.slice(0, 3)));
     text("Estimate", 13, { weight: "bold", color: brand, before: 10, after: 8 });
+    const long = whole > bottom - margin;
+    if (long) header();
+    const n = e.items.length;
     e.items.forEach((it, i) => {
+      // A long estimate may also carry on to a new page before any item but the last two, to make room for the report
+      // footer under its end (see layout).
+      if (long && i > 0 && i <= n - 2) {
+        const id = ++blockNo;
+        if (opts.breakBefore === id && y > margin + 1) { newPage(); header(); }
+        blockStarts.push({ id, page: pageNo, y });
+      }
+      // The total never goes on without at least the last two items.
+      const need = i === Math.max(0, n - 2) ? sum(itemH.slice(i)) + tailH : itemH[i];
+      if (y + need > bottom) { newPage(); if (long) header(); }
       row(it.what, t.amounts[i] !== null ? money(t.amounts[i]) : "", 11, { sub: itemSub(e, it) });
       line(y, { width: 0.6 }); y += 5;
     });
-    if (t.hasTax || t.hasDiscount) row("Subtotal", money(t.subtotal), 10, { color: MUTED });
-    if (t.hasDiscount) row(discountLabel(e.discount), "-" + money(t.discount), 10, { color: MUTED });
-    if (t.hasTax) row(`Tax ${percent(e.taxBasisPoints || 0)}`, money(t.tax), 10, { color: MUTED });
-    row("Total", money(t.total), 13, { bold: true });
-    if (hasOptional(e) && e.chosen === null) row("With all optional items", money(totals(e.items, e.taxBasisPoints, e.discount).total), 10, { color: MUTED });
+    for (const [l, r, size, o] of tails) row(l, r, size, o);
     // The day it is good until (the day it was issued plus its days), so it still means something when read later.
     if (e.goodUntil) text(e.goodUntil, 9.5, { color: MUTED, after: 4 });
     if (e.terms && e.terms.trim()) { text("Terms", 9.5, { weight: "bold", color: MUTED, before: 4, after: 2 }); text(e.terms.trim(), 9.5, { color: DARK, after: 8 }); }
@@ -579,7 +664,7 @@ export function layout(m, measure) {
 
   // Only what the client should see (the phones' ClientBlocks, as the Word copy): no empty headings, text or lists, no
   // unanswered checklist lines, no heading with nothing under it.
-  const body = visible(blocks).filter((b) => b.kind !== "title" && b.kind !== "meta");
+  const body = visible(blocks, { estimatesOn: m.estimatesOn }).filter((b) => b.kind !== "title" && b.kind !== "meta");
   const photoRun = (from) => { let n = 0; while (from + n < body.length && body[from + n].kind === "photo") n++; return n; };
   // The room a heading at `bi` needs with what must stay with it: its own lines, the paragraphs right under it (a paragraph
   // is never split unless it is longer than a page) and the first row of the photos after them; a list's first lines; an
@@ -597,12 +682,13 @@ export function layout(m, measure) {
     else if (k === bi + 1) room += 30;
     return room;
   }
-  if (preset) presetBody(plan(m.preset.preset, visible(blocks)), m.preset.preset, m.preset.fullWidth, preset);
+  if (preset) presetBody(plan(m.preset.preset, visible(blocks, { estimatesOn: m.estimatesOn })), m.preset.preset, m.preset.fullWidth, preset);
   for (let bi = 0; !preset && bi < body.length; bi++) {
     const b = body[bi];
     if (b.kind === "heading") {
       const t = trimmed(b.text);
       if (!t) continue;
+      startBlock();
       // Keep a heading on the same page as what follows it: its words (each paragraph is kept whole) and the first row
       // of its photos with their captions, so no heading or caption is left alone at the foot of a page.
       const room = Math.min(headingRoom(bi), bottom - margin - 40);
@@ -651,7 +737,7 @@ export function layout(m, measure) {
       const run = photoRun(bi);
       photoGrid(body.slice(bi, bi + run), style === "sheet" ? 3 : 2, run === 1 && singleInSection(body, bi));
       bi += run - 1;
-    } else other(b);
+    } else { if (b.kind === "estimate") startBlock(); other(b); }
   }
 
   // The optional report footer (owner's report review, 31 Dec 2026; make.js footerFor): at the foot of the last page, the
@@ -660,56 +746,48 @@ export function layout(m, measure) {
   function reportFooter() {
     const f = m.footer;
     if (!f || (!f.details.length && !f.qr)) return;
-    // Compact, so it fits under most reports' last words: the contact lines on the left; on the right the code (60 pt,
-    // about 2 cm, which phones read easily) with its label beside it, clear of the code's quiet zone.
+    // Only the room it needs (owner, 31 Dec 2026). With a client link: the block, the contact lines on the left and on the
+    // right the code (60 pt, about 2 cm, which phones read easily) with its label beside it, clear of the code's quiet
+    // zone. Without one (none, or revoked): one compact line, "Company · phone · email · website", in the muted small
+    // style just above the page's running footer.
     const qrSize = 60, label = attr("View your job online", 9.5, { color: MUTED });
     const labelW = f.qr ? wide(label.s, label) : 0, right = f.qr ? qrSize + 12 + labelW + 16 : 0;
     const lines = f.details.map((s) => attr(s, 9.5, { color: DARK }));
     const textW = contentWidth - right;
-    const textH = lines.reduce((sum, a) => sum + height(a, textW) + 2, 0);
-    const blockH = 10 + Math.max(textH, f.qr ? qrSize : 0);
-    // Never a page of its own: when the block does not fit under the last words, the contact details go on one short line
-    // in this page's foot, centered between the report's name and "Page N", in the foot's own style, without the code.
-    // Too long for the room: the website goes first, then the email.
-    if (y + 10 + blockH > bottom) {
-      const [phone, email, website] = ["phone", "email", "website"].map((k) => (m.footer.fields || {})[k] || "");
-      const name = trimmed(f.company);
-      let foot = clean(m.reportTitle);
-      if ([...foot].length > 80) foot = [...foot].slice(0, 79).join("") + "…";
-      const footA = attr(foot, 8.5), pn = attr(`Page ${pageNo - firstBody + 1}`, 8.5);
-      const from = margin + (foot ? wide(footA.s, footA) : 0) + 14, to = PAGE.w - margin - wide(pn.s, pn) - 14;
-      for (const parts of [[name, phone, email, website], [name, phone, email], [name, phone]]) {
-        const kept = parts.filter(Boolean);
-        if (!kept.some((x) => x !== name)) break;      // nothing but the name: no line
-        const a = attr(kept.join(" · "), 8.5, { color: GRAY }), w = wide(a.s, a);
-        if (w <= to - from) { drawAt(a, from + (to - from - w) / 2, PAGE.h - margin + 6); break; }
-      }
-      return;
+    const compact = f.qr ? null : attr([trimmed(f.company), ...f.details].filter(Boolean).join(" · "), 8.5, { color: MUTED });
+    const blockH = f.qr ? 10 + Math.max(lines.reduce((sum, a) => sum + height(a, textW) + 2, 0), qrSize) : height(compact, contentWidth);
+    // It always prints whole on the last page: when it does not fit under the last words, the report is laid out again
+    // with the last complete block on this page moved to a new page (see layout).
+    if (y + (f.qr ? 10 : 8) + blockH > bottom) {
+      const last = [...blockStarts].reverse().find((x) => x.page === pageNo && x.y > margin + 1);
+      if (opts.noFooter) return;            // never a page that holds only the footer
+      if (!opts.breakBefore && last) { pages.footerMiss = last.id; return; }
+      pages.footerMiss = -1; return;
     }
+    if (!f.qr) { draw(compact, margin, bottom - blockH, contentWidth); y = bottom; return; }
     let top = bottom - blockH;
     line(top);
     top += 10;
     let ty = top;
     for (const a of lines) { draw(a, margin, ty, textW); ty += height(a, textW) + 2; }
-    if (f.qr) {
-      const x0 = PAGE.w - margin - qrSize, cell = qrSize / f.qr.n;
-      // One rectangle per run of dark modules in a row (the code is drawn, not a picture, so it stays sharp).
-      f.qr.dark.forEach((row, r) => {
-        for (let c = 0; c < f.qr.n;) {
-          if (!row[c]) { c++; continue; }
-          let e = c; while (e < f.qr.n && row[e]) e++;
-          fill(x0 + c * cell, top + r * cell, (e - c) * cell, cell, BLACK);
-          c = e;
-        }
-      });
-      drawAt(label, x0 - 12 - labelW, top + qrSize / 2 - label.size * LINE / 2);
-    }
+    const x0 = PAGE.w - margin - qrSize, cell = qrSize / f.qr.n;
+    // One rectangle per run of dark modules in a row (the code is drawn, not a picture, so it stays sharp).
+    f.qr.dark.forEach((row, r) => {
+      for (let c = 0; c < f.qr.n;) {
+        if (!row[c]) { c++; continue; }
+        let e = c; while (e < f.qr.n && row[e]) e++;
+        fill(x0 + c * cell, top + r * cell, (e - c) * cell, cell, BLACK);
+        c = e;
+      }
+    });
+    drawAt(label, x0 - 12 - labelW, top + qrSize / 2 - label.size * LINE / 2);
     y = bottom;
   }
 
   // Sign-off from the client or manager goes at the end, kept together on one page.
   const so = m.signoff;
   if (so) {
+    startBlock();
     ensure(so.sig ? 170 : 90);
     text("Sign-off", 15, { weight: "semibold", color: brand, before: 14, after: 6 });
     if (so.link) text(`Approved by ${so.name} on the report link, ${so.when}${so.old ? ", for an earlier version of this report" : ""}.`, 11, { after: 8 });
