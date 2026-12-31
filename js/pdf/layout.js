@@ -15,7 +15,7 @@
 
 import { parse, hex, ink, textOn, tint, STANDARD } from "./look.js";
 import { plan, visible, presetHeader, presetBody } from "./preset.js";
-import { printedTotals, hasOptional, totals, money, percent, discountLabel, itemSub, goodFor } from "../estimate.js";
+import { printedTotals, hasOptional, totals, money, percent, discountLabel, itemSub } from "../estimate.js";
 
 export const PAGE = { w: 612, h: 792 };
 // The phone sets its text in the iPhone's system font. Its line is 1.193 times the type size, with the baseline
@@ -29,6 +29,17 @@ const CAPTION_PT = 10, CAPTION_SMALL_PT = 9.5, STAMP_PT = 9.5, FACT_LABEL_PT = 9
 // Tabs and odd spaces become plain spaces; anything else a font cannot print is dropped.
 const clean = (s) => String(s ?? "").replace(/\r\n?/g, "\n").replace(/[\t\u00A0\u2007\u202F]/g, " ").replace(/[\u0000-\u0009\u000B-\u001F\u007F\u200B-\u200F\u2028\u2029\uFEFF]/g, "");
 const trimmed = (s) => String(s ?? "").trim();
+// A section with exactly one photo (owner's report review, 31 Dec 2026): the photo spans the text width, no taller than
+// this share of the page's usable height, its shape kept; its caption under it at the same width. Every look.
+export const SINGLE_PHOTO_PAGE = 0.4, SINGLE_PHOTO_MAX_H = 270;      // 40% of the 676 pt between margin and foot (the phones' 270 pt)
+const SINGLE_DPI = 150, CAPTION_MIN_W = 160;      // never enlarged past 150 dots to the inch; a caption never narrower than 160 pt
+// Whether the photo at `i` in `body` (the shown blocks under the title) is the only photo of its section.
+export function singleInSection(body, i) {
+  let a = i, b = i;
+  while (a > 0 && body[a - 1].kind !== "heading") a--;
+  while (b + 1 < body.length && body[b + 1].kind !== "heading") b++;
+  return body.slice(a, b + 1).filter((x) => x.kind === "photo" && x.photo && x.photo.key).length === 1;
+}
 
 // m: see make.js (`model`). measure(text, size, weight) gives the width of a piece of text in points.
 export function layout(m, measure) {
@@ -141,20 +152,21 @@ export function layout(m, measure) {
     const cap = trimmed(pb.text);
     return { key: p.key, pixels, w, h, caption: `Photo ${photoNo}${cap ? ` · ${cap}` : ""}`,
       // The phones' one line for client copies (30 Dec 2026), the same as the Word copy's: nothing about a place not recorded.
-      stamp: p.clientLine || p.stamp };
+      stamp: p.clientLine ?? p.stamp };
   }
   const sized = (c, w, h) => ({ ...c, w, h });
   // One row of whole photos at a shared height, each as wide as its own shape needs, captions underneath.
   function shapedRow(cells, small) {
     const caps = cells.map((c) => [attr(c.caption, small ? CAPTION_SMALL_PT : CAPTION_PT, { weight: "semibold", spacing: 1.5 }), attr(c.stamp, STAMP_PT, { color: MUTED, spacing: 1.5 })]);
     const imageH = Math.max(0, ...cells.map((c) => c.h));
-    const textH = Math.max(0, ...cells.map((c, k) => height(caps[k][0], c.w) + 2 + height(caps[k][1], c.w)));
+    const tw = (c) => c.capW || c.w;      // a section's only photo: its caption at least 160 pt wide
+    const textH = Math.max(0, ...cells.map((c, k) => height(caps[k][0], tw(c)) + 2 + height(caps[k][1], tw(c))));
     ensure(imageH + 6 + textH);
     let x = margin;
     cells.forEach((c, k) => {
       picture(c, x, y, c.w, c.h);
-      draw(caps[k][0], x, y + imageH + 6, c.w);
-      draw(caps[k][1], x, y + imageH + 6 + height(caps[k][0], c.w) + 2, c.w);
+      draw(caps[k][0], x, y + imageH + 6, tw(c));
+      draw(caps[k][1], x, y + imageH + 6 + height(caps[k][0], tw(c)) + 2, tw(c));
       x += c.w + gap;
     });
     y += imageH + 6 + textH + 16;
@@ -181,51 +193,69 @@ export function layout(m, measure) {
   }
   // A run of photos. Every photo is shown whole (never cropped): rows are filled by shape, so three upright
   // photos or two wide ones share a line at one height. `across` is how many wide photos fit a line in this style.
-  function photoGrid(run, across) {
+  const singleMaxH = SINGLE_PHOTO_MAX_H;
+  // The height of a row's captions and stamps with its photos at height h (their widths follow the photos' shapes).
+  const rowTextH = (cells, h, small) => Math.max(0, ...cells.map((c) => { const w = h * c.w / Math.max(c.h, 1);
+    return height(attr(c.caption, small ? CAPTION_SMALL_PT : CAPTION_PT, { weight: "semibold", spacing: 1.5 }), w) + 2 + height(attr(c.stamp, STAMP_PT, { color: MUTED, spacing: 1.5 }), w); }));
+  // The rows a run of photos makes, sized by shape: [{ cells, h, small, tall | plain }]. `tall`: a lone upright photo beside
+  // its words; `plain`: a lone photo printed at its size (never made smaller to fit).
+  function gridRows(run, across, single) {
     const small = across >= 3;
-    // Tallest a row may be, and the height below which a row has too many photos in it.
     const maxH = small ? 190 : 270, minH = small ? 105 : 150;
     const loaded = [];
-    // Sized later, once its row is known; here only the photo's own shape matters.
     for (const pb of run) { const c = cell(pb, 1000, 100_000, run.length === 1 ? 1600 : 1100); if (c) loaded.push([c, pb]); }
     if (loaded.length === 1) {
       const [c, pb] = loaded[0];
       const ratio = c.h / Math.max(c.w, 1);
-      if (ratio > 1.1) {
-        const h = Math.min(300, contentWidth * 0.42 * ratio);
-        tallPhotoBesideWords(sized(c, h / ratio, h), pb.photo.tags || [], pb.photo.area || "");
-      } else {
-        const h = Math.min(240, contentWidth * ratio);
-        shapedRow([sized(c, h / ratio, h)], false);
+      if (single) {
+        // The only photo of its section: the full text width, at most 40% of the usable page height, at the left.
+        const pw = pb.photo.w || 0, w0 = Math.min(contentWidth, pw ? pw * 72 / SINGLE_DPI : contentWidth);
+        const h = Math.min(singleMaxH, w0 * ratio);
+        return [{ cells: [{ ...sized(c, h / ratio, h), capW: Math.min(contentWidth, Math.max(h / ratio, CAPTION_MIN_W)) }], h, small: false, plain: true }];
       }
-      return;
+      if (ratio > 1.1) { const h = Math.min(300, contentWidth * 0.42 * ratio); return [{ cells: [sized(c, h / ratio, h)], h, tall: true, pb }]; }
+      const h = Math.min(240, contentWidth * ratio);
+      return [{ cells: [sized(c, h / ratio, h)], h, small: false, plain: true }];
     }
     const aspect = (c) => c.w / Math.max(c.h, 1);
     const rowHeight = (row) => (contentWidth - gap * (row.length - 1)) / Math.max(row.reduce((s, c) => s + aspect(c), 0), 0.01);
-    // The width of one photo in a full row of wide photos: a last row that is not full is never wider than that.
     const pairedW = (contentWidth - gap * (across - 1)) / across;
-    let rows = 0;
+    const out = [];
     const flush = (row, last = false) => {
       if (!row.length) return;
       let h = Math.min(maxH, rowHeight(row));
-      // The unpaired last photo after full rows (or the last two of three across) is no wider than a paired photo, at the
-      // left (the phones' change of 30 Dec 2026).
-      if (last && rows > 0 && row.length < across) h = Math.min(h, ...row.map((c) => pairedW / Math.max(aspect(c), 0.01)));
-      rows += 1;
-      // A row that misses the foot of the page by a little is made slightly smaller instead of
-      // leaving its heading behind and half a page empty.
-      const roomHere = bottom - y - 84;   // 84 = the gap under the photos plus up to four lines of caption and stamp
-      if (h > roomHere && roomHere >= h * 0.7) h = roomHere;
-      shapedRow(row.map((c) => sized(c, h * aspect(c), h)), small || row.length >= 3);
+      if (last && out.length > 0 && row.length < across) h = Math.min(h, ...row.map((c) => pairedW / Math.max(aspect(c), 0.01)));
+      out.push({ cells: row, h, small: small || row.length >= 3, aspect });
     };
     let row = [];
     for (const [c] of loaded) {
-      // Full enough already, and one more would squeeze every photo in it too small: start a new row.
       if (row.length && rowHeight(row) <= maxH && rowHeight([...row, c]) < minH) { flush(row); row = []; }
       row.push(c);
       if (rowHeight(row) <= maxH && (row.length >= across + 1 || rowHeight(row) <= (maxH + minH) / 2)) { flush(row); row = []; }
     }
     flush(row, true);
+    return out;
+  }
+  // The least room the first row of a run needs on a page (a row may be printed down to 70% to stay on it), so a heading
+  // and the words under it are never left at the foot of a page without their first photos.
+  function firstRowNeed(run, across, single) {
+    const r = gridRows(run, across, single)[0];
+    if (!r) return 0;
+    if (r.tall) { const c = r.cells[0], tw = contentWidth - c.w - 16; return Math.max(c.h, height(attr(c.caption, 11, { weight: "semibold", spacing: 2 }), tw) + 60); }
+    if (r.plain) { const c = r.cells[0], w = c.capW || c.w; return r.h + 6 + height(attr(c.caption, CAPTION_PT, { weight: "semibold", spacing: 1.5 }), w) + 2 + height(attr(c.stamp, STAMP_PT, { color: MUTED, spacing: 1.5 }), w); }
+    return r.h * 0.7 + 6 + rowTextH(r.cells, r.h * 0.7, r.small);
+  }
+  function photoGrid(run, across, single = false) {
+    for (const r of gridRows(run, across, single)) {
+      if (r.tall) { tallPhotoBesideWords(r.cells[0], r.pb.photo.tags || [], r.pb.photo.area || ""); continue; }
+      if (r.plain) { shapedRow(r.cells, false); continue; }
+      // A row that misses the foot of the page by a little is made slightly smaller (down to 70%) instead of leaving its
+      // heading behind and half a page empty; the room its captions need at that size is counted exactly.
+      let h = r.h;
+      const fits = (x) => x + 6 + rowTextH(r.cells, x, r.small) <= bottom - y;
+      if (!fits(h) && fits(h * 0.7)) { let lo = h * 0.7, hi = h; for (let k = 0; k < 12; k++) { const mid = (lo + hi) / 2; if (fits(mid)) lo = mid; else hi = mid; } h = lo; }
+      shapedRow(r.cells.map((c) => sized(c, h * r.aspect(c), h)), r.small);
+    }
   }
 
   // ---- What goes in the header ----
@@ -241,7 +271,7 @@ export function layout(m, measure) {
   const title = split ? fullTitle.slice(jobName.length + 3) : fullTitle;
   const subline = split ? jobName : "";
   const kindLine = (subline || (m.reportType || "Report") + " report").toUpperCase();
-  const facts = [["Address", (job && job.address) || ""], ["Date", m.dateShort], ["Prepared by", m.preparedBy || ""], ["Company", company], ["Client", (job && job.contactName) || ""]]
+  const facts = [["Address", (job && job.address) || ""], ["Date", m.dateShort], ["Visit date", m.visitDate ? m.visitDate.short : ""], ["Prepared by", m.preparedBy || ""], ["Company", company], ["Client", (job && job.contactName) || ""]]
     .filter((f) => trimmed(f[1]));
   const factHeights = (columns, w) => {
     const colW = (w - 10 * (columns - 1)) / columns, rows = [];
@@ -435,7 +465,7 @@ export function layout(m, measure) {
     text(kindLine, 8, { color: MUTED, after: 3, spaced: true, width: headW });
     text(title, 24, { weight: "bold", after: 8, width: Math.min(headW, contentWidth - logoRoom) });
     // Beside a photo the column is narrow, so each fact gets a line of its own instead of breaking in the middle of a name.
-    const factLine = facts.map((f) => (f[0] === "Prepared by" ? `Prepared by ${f[1]}` : f[1])).join(beside ? "\n" : "   ·   ");
+    const factLine = facts.map((f) => (f[0] === "Prepared by" || f[0] === "Visit date" ? `${f[0]} ${f[1]}` : f[1])).join(beside ? "\n" : "   ·   ");
     const shown = factLine || meta;
     if (shown) {
       const rule = beside ? { to: margin + headW } : {};
@@ -510,7 +540,7 @@ export function layout(m, measure) {
 
   // The estimate, as Android prints it (PdfExporter.estimate): each item (what, its quantity × unit price underneath,
   // its amount on the right), Subtotal, the discount and Tax lines when there are any, Total, "With all optional items"
-  // while the client has not chosen, "Good for N days" and the terms. Only while the company has estimates on.
+  // while the client has not chosen, "Good until <date>" and the terms. Only while the company has estimates on.
   function estimate(b) {
     const e = b.estimate;
     if (!m.estimatesOn || !e || !e.items.length) return;
@@ -539,7 +569,8 @@ export function layout(m, measure) {
     if (t.hasTax) row(`Tax ${percent(e.taxBasisPoints || 0)}`, money(t.tax), 10, { color: MUTED });
     row("Total", money(t.total), 13, { bold: true });
     if (hasOptional(e) && e.chosen === null) row("With all optional items", money(totals(e.items, e.taxBasisPoints, e.discount).total), 10, { color: MUTED });
-    if (e.goodForDays !== null) text(goodFor(e.goodForDays), 9.5, { color: MUTED, after: 4 });
+    // The day it is good until (the day it was issued plus its days), so it still means something when read later.
+    if (e.goodUntil) text(e.goodUntil, 9.5, { color: MUTED, after: 4 });
     if (e.terms && e.terms.trim()) { text("Terms", 9.5, { weight: "bold", color: MUTED, before: 4, after: 2 }); text(e.terms.trim(), 9.5, { color: DARK, after: 8 }); }
     y += 6;
   }
@@ -550,15 +581,31 @@ export function layout(m, measure) {
   // unanswered checklist lines, no heading with nothing under it.
   const body = visible(blocks).filter((b) => b.kind !== "title" && b.kind !== "meta");
   const photoRun = (from) => { let n = 0; while (from + n < body.length && body[from + n].kind === "photo") n++; return n; };
+  // The room a heading at `bi` needs with what must stay with it: its own lines, the paragraphs right under it (a paragraph
+  // is never split unless it is longer than a page) and the first row of the photos after them; a list's first lines; an
+  // estimate's first lines.
+  function headingRoom(bi) {
+    let room = 40, k = bi + 1;
+    while (k < body.length && body[k].kind === "paragraph") {
+      const h = height(attr(trimmed(body[k].text), 11), contentWidth);
+      room += (h > bottom - margin ? 3 * 11 * LINE : h) + 8; k++;
+    }
+    const next = body[k];
+    if (next && next.kind === "photo") { const n = photoRun(k); room += firstRowNeed(body.slice(k, k + n), style === "sheet" ? 3 : 2, n === 1 && singleInSection(body, k)); }
+    else if (next && next.kind === "bullets") room += 40;
+    else if (next && next.kind === "estimate") room += 110;
+    else if (k === bi + 1) room += 30;
+    return room;
+  }
   if (preset) presetBody(plan(m.preset.preset, visible(blocks)), m.preset.preset, m.preset.fullWidth, preset);
   for (let bi = 0; !preset && bi < body.length; bi++) {
     const b = body[bi];
     if (b.kind === "heading") {
       const t = trimmed(b.text);
       if (!t) continue;
-      // Keep a heading on the same page as what follows it (photos need much more room).
-      const run = bi + 1 < body.length ? photoRun(bi + 1) : 0;
-      const room = run === 0 ? 70 : run === 1 ? 320 : style === "sheet" ? 210 : 280;
+      // Keep a heading on the same page as what follows it: its words (each paragraph is kept whole) and the first row
+      // of its photos with their captions, so no heading or caption is left alone at the foot of a page.
+      const room = Math.min(headingRoom(bi), bottom - margin - 40);
       let sideBySide = false;
       if (style === "photo") {
         // Photo-led: the section's words go on the left with its photos stacked on the right, when that fits. Only text
@@ -569,7 +616,8 @@ export function layout(m, measure) {
         const afterwards = rest.filter((x) => x.kind !== "photo" && x.kind !== "paragraph" && x.kind !== "bullets");
         const sectionPhotos = rest.filter((x) => x.kind === "photo" && x.photo);
         const leftW = contentWidth * 0.6, rightW = contentWidth - leftW - gap;
-        if (sectionPhotos.length && sectionPhotos.length <= 3 && sectionWords.length) {
+        // (A section with one photo prints it large under its words instead, as in every look.)
+        if (sectionPhotos.length >= 2 && sectionPhotos.length <= 3 && sectionWords.length) {
           const cells = sectionPhotos.map((x) => cell(x, rightW, 150, 1100)).filter(Boolean);
           const capA = (c) => [attr(c.caption, CAPTION_SMALL_PT, { weight: "semibold", spacing: 1.5 }), attr(c.stamp, STAMP_PT, { color: MUTED, spacing: 1.5 })];
           const capH = (c) => capA(c).map((a) => height(a, rightW));
@@ -601,9 +649,62 @@ export function layout(m, measure) {
     } else if (b.kind === "paragraph" || b.kind === "bullets") words(b);
     else if (b.kind === "photo") {
       const run = photoRun(bi);
-      photoGrid(body.slice(bi, bi + run), style === "sheet" ? 3 : 2);
+      photoGrid(body.slice(bi, bi + run), style === "sheet" ? 3 : 2, run === 1 && singleInSection(body, bi));
       bi += run - 1;
     } else other(b);
+  }
+
+  // The optional report footer (owner's report review, 31 Dec 2026; make.js footerFor): at the foot of the last page, the
+  // company's contact details that are set and, when the job has a client link, a QR code to it labeled "View your job
+  // online". Drawn on a new page only when the last one has no room left for it.
+  function reportFooter() {
+    const f = m.footer;
+    if (!f || (!f.details.length && !f.qr)) return;
+    // Compact, so it fits under most reports' last words: the contact lines on the left; on the right the code (60 pt,
+    // about 2 cm, which phones read easily) with its label beside it, clear of the code's quiet zone.
+    const qrSize = 60, label = attr("View your job online", 9.5, { color: MUTED });
+    const labelW = f.qr ? wide(label.s, label) : 0, right = f.qr ? qrSize + 12 + labelW + 16 : 0;
+    const lines = f.details.map((s) => attr(s, 9.5, { color: DARK }));
+    const textW = contentWidth - right;
+    const textH = lines.reduce((sum, a) => sum + height(a, textW) + 2, 0);
+    const blockH = 10 + Math.max(textH, f.qr ? qrSize : 0);
+    // Never a page of its own: when the block does not fit under the last words, the contact details go on one short line
+    // in this page's foot, centered between the report's name and "Page N", in the foot's own style, without the code.
+    // Too long for the room: the website goes first, then the email.
+    if (y + 10 + blockH > bottom) {
+      const [phone, email, website] = ["phone", "email", "website"].map((k) => (m.footer.fields || {})[k] || "");
+      const name = trimmed(f.company);
+      let foot = clean(m.reportTitle);
+      if ([...foot].length > 80) foot = [...foot].slice(0, 79).join("") + "…";
+      const footA = attr(foot, 8.5), pn = attr(`Page ${pageNo - firstBody + 1}`, 8.5);
+      const from = margin + (foot ? wide(footA.s, footA) : 0) + 14, to = PAGE.w - margin - wide(pn.s, pn) - 14;
+      for (const parts of [[name, phone, email, website], [name, phone, email], [name, phone]]) {
+        const kept = parts.filter(Boolean);
+        if (!kept.some((x) => x !== name)) break;      // nothing but the name: no line
+        const a = attr(kept.join(" · "), 8.5, { color: GRAY }), w = wide(a.s, a);
+        if (w <= to - from) { drawAt(a, from + (to - from - w) / 2, PAGE.h - margin + 6); break; }
+      }
+      return;
+    }
+    let top = bottom - blockH;
+    line(top);
+    top += 10;
+    let ty = top;
+    for (const a of lines) { draw(a, margin, ty, textW); ty += height(a, textW) + 2; }
+    if (f.qr) {
+      const x0 = PAGE.w - margin - qrSize, cell = qrSize / f.qr.n;
+      // One rectangle per run of dark modules in a row (the code is drawn, not a picture, so it stays sharp).
+      f.qr.dark.forEach((row, r) => {
+        for (let c = 0; c < f.qr.n;) {
+          if (!row[c]) { c++; continue; }
+          let e = c; while (e < f.qr.n && row[e]) e++;
+          fill(x0 + c * cell, top + r * cell, (e - c) * cell, cell, BLACK);
+          c = e;
+        }
+      });
+      drawAt(label, x0 - 12 - labelW, top + qrSize / 2 - label.size * LINE / 2);
+    }
+    y = bottom;
   }
 
   // Sign-off from the client or manager goes at the end, kept together on one page.
@@ -625,5 +726,6 @@ export function layout(m, measure) {
       text(so.name, 9.5, { color: DARK, after: 4 });
     }
   }
+  reportFooter();
   return pages;
 }

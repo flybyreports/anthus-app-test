@@ -34,7 +34,9 @@ export function visible(blocks) {
 // The single-photo area rule (Photo report): two or more sections next to each other that hold only photos, one or two
 // each, share one photo grid; each photo then carries its section heading as a small label above it.
 export const MERGE_MAX_PHOTOS = 2;
-// Parts: { t: "heading", text } | { t: "text", text } | { t: "bullets", block } | { t: "photos", cells } | { t: "other", block }
+// Parts: { t: "heading", text } | { t: "text", text } | { t: "bullets", block } | { t: "photos", cells, single } | { t: "other", block }
+// `single`: the run is the only photo of its section, so it prints larger (owner's report review, 31 Dec 2026; see
+// presetBody); never for the Photo report's shared grid of single-photo areas.
 //        | { t: "glance", entries: [{ heading, photoNumbers, items }] }
 // A cell: { block, photo, number, label, heading }, `label` set only for photos of merged sections.
 export function plan(preset, shown) {
@@ -58,7 +60,8 @@ export function plan(preset, shown) {
   // A section's blocks in order; runs of photos become one photos part.
   const sectionBody = (s) => {
     let run = [];
-    const flush = () => { if (run.length) { parts.push({ t: "photos", cells: run }); run = []; } };
+    const single = s.blocks.filter((b) => b.kind === "photo" && b.photo && b.photo.key).length === 1;
+    const flush = () => { if (run.length) { parts.push({ t: "photos", cells: run, single: single && run.length === 1 }); run = []; } };
     for (const b of s.blocks) {
       if (b.kind === "photo") { const c = cell(b, null, s.heading); if (c) run.push(c); continue; }
       flush();
@@ -180,7 +183,7 @@ export function presetHeader(m, d, title, subline, meta) {
   } else if (String(m.company || "").trim()) d.text(m.company.toUpperCase(), 9.5, { weight: "bold", color: d.brand, spaced: true, after: 10 });
   d.text(title, 22, { weight: "bold", after: subline ? 2 : 10 });
   if (subline) d.text(subline, 13, { color: DKGRAY, after: 12 });
-  const details = [["Address", (m.job && m.job.address) || ""], ["Date", m.dateLong], ["Client", (m.job && m.job.contactName) || ""], ["Prepared by", m.preparedBy || ""]]
+  const details = [["Address", (m.job && m.job.address) || ""], ["Date", m.dateLong], ["Visit date", m.visitDate ? m.visitDate.long : ""], ["Client", (m.job && m.job.contactName) || ""], ["Prepared by", m.preparedBy || ""]]
     .filter((f) => String(f[1]).trim());
   if (details.length) {
     d.line(d.y);
@@ -212,18 +215,24 @@ export function presetBody(p, preset, chosenFullWidth, d) {
     return [w, h];
   };
   const picture = (key, pixels, x, top, w, h) => d.picture({ key, pixels, quality: 0.7 }, x, top, w, h, 0);
+  // A section's only photo, when the photos are otherwise two across (the full-width option and a report with one photo
+  // stay as they are): the text width, at most 40% of the usable page height, shape kept, at the left.
+  // (270 pt: 40% of the usable height, as the phones; never enlarged past 150 dots to the inch.)
+  const singleMaxH = 270;
+  const singleSize = (ph) => { const ratio = ph.h / Math.max(ph.w, 1); let w = Math.min(contentWidth, ph.w * 72 / MIN_DPI), h = w * ratio; if (h > singleMaxH) { h = singleMaxH; w = h / ratio; } return [w, h]; };
 
   // ---- Photo report and Inspection: equal columns (two, or one with the full-width option) ----
   const cols = fullWidth ? 1 : 2;
   const cellW = (contentWidth - gap * (cols - 1)) / cols;
   const boxH = fullWidth ? 400 : cellW;             // a square box two across: wide and upright photos both read well
-  const laid = (c) => {
+  const laid = (c, single = false) => {
     if (!c.photo.key) return null;
-    const [w, h] = fit(c.photo, cellW, boxH), caption = String(c.block.text || "").trim();
+    const [w, h] = single ? singleSize(c.photo) : fit(c.photo, cellW, boxH), caption = String(c.block.text || "").trim();
+    const tw = single ? Math.min(contentWidth, Math.max(w, 160)) : cellW;      // a single photo's caption: as wide as the photo, at least 160 pt
     const label = c.label != null ? d.attr(c.label, 10, { weight: "bold", color: DKGRAY }) : null;
     const cap = d.attr(`Photo ${c.number}` + (caption ? ` · ${caption}` : ""), CAPTION_PT, { weight: "bold" });
     const stamp = d.attr(stampFor(c), STAMP_PT, { color: d.muted });
-    return { c, key: c.photo.key, w, h, label, labelH: label ? d.height(label, cellW) : 0, cap, capH: d.height(cap, cellW), stamp, stampH: d.height(stamp, cellW) };
+    return { c, key: c.photo.key, w, h, tw, single, label, labelH: label ? d.height(label, tw) : 0, cap, capH: d.height(cap, tw), stamp, stampH: d.height(stamp, tw) };
   };
   const labelH = (row) => { const h = Math.max(...row.map((l) => l.labelH)); return h > 0 ? h + 4 : 0; };
   // Each caption sits right under its own photo, so a row is as tall as its tallest photo and caption.
@@ -233,7 +242,7 @@ export function presetBody(p, preset, chosenFullWidth, d) {
     // A row that misses the foot of the page by a little is printed slightly smaller (never below 85%) rather than
     // leaving the space empty and moving to the next page.
     const room = bottom - d.y;
-    if (rowH(row) > room) {
+    if (rowH(row) > room && !row[0].single) {
       const tallest = Math.max(...row.map((l) => l.h)), fixed = rowH(row) - tallest, s = (room - fixed) / tallest;
       if (s >= 0.85) row = row.map((l) => ({ ...l, w: l.w * s, h: l.h * s }));
     }
@@ -241,22 +250,22 @@ export function presetBody(p, preset, chosenFullWidth, d) {
     d.ensure(rowH(row));
     row.forEach((l, k) => {
       const x = margin + k * (cellW + gap);
-      if (l.label) d.draw(l.label, x, d.y, cellW);
-      picture(l.key, fullWidth ? 1800 : 1100, x, d.y + lh, l.w, l.h);
-      d.draw(l.cap, x, d.y + lh + l.h + 6, cellW);
-      d.draw(l.stamp, x, d.y + lh + l.h + 6 + l.capH + 2, cellW);
+      if (l.label) d.draw(l.label, x, d.y, l.tw);
+      picture(l.key, fullWidth || l.single ? 1800 : 1100, x, d.y + lh, l.w, l.h);
+      d.draw(l.cap, x, d.y + lh + l.h + 6, l.tw);
+      d.draw(l.stamp, x, d.y + lh + l.h + 6 + l.capH + 2, l.tw);
     });
     d.y += rowH(row) + 14;
   };
   const chunked = (list, n) => { const out = []; for (let i = 0; i < list.length; i += n) out.push(list.slice(i, i + n)); return out; };
 
   // ---- Insurance documentation: one evidence photo at a time, large, its details beside or under it ----
-  const evidence = (c) => {
+  const evidence = (c, single = false) => {
     if (!c.photo.key) return null;
     const title = d.attr(`Evidence ${c.number}`, 12, { weight: "bold" }), titleH = d.height(title, contentWidth);
     const caption = String(c.block.text || "").trim();
     const facts = evidenceFacts(c.photo, d.job);
-    if (!fullWidth) {
+    if (!fullWidth && !single) {
       // The photo on the left, up to about two-thirds of the line; its caption and details in a column right beside it.
       const [w, h] = fit(c.photo, contentWidth * 0.62, 280);
       const sideX = margin + w + 16, sideW = contentWidth - w - 16;
@@ -276,8 +285,9 @@ export function presetBody(p, preset, chosenFullWidth, d) {
         d.line(d.y); d.y += 14;
       } };
     }
-    // Full width: the photo across the page (never enlarged), then the caption and the details in three columns.
-    const [w, h] = fit(c.photo, contentWidth, 430);
+    // Full width: the photo across the page (never enlarged), then the caption and the details in three columns. A
+    // section's only photo (not full width otherwise) is laid out the same way, at most 40% of the usable page height.
+    const [w, h] = single ? singleSize(c.photo) : fit(c.photo, contentWidth, 430);
     const cap = caption ? d.attr(caption, 10.5) : null, capH = cap ? d.height(cap, contentWidth) : 0;
     const colW = (contentWidth - 20) / 3;
     const rows = chunked(facts, 3).map((r) => r.map(([k, v]) => { const a = d.attr(k, 9.5, { color: d.muted }), b = d.attr(v, 10); return [a, d.height(a, colW), b, d.height(b, colW)]; }));
@@ -334,25 +344,26 @@ export function presetBody(p, preset, chosenFullWidth, d) {
       while (parts[n] && parts[n].t === "text") { room += d.height(d.attr(parts[n].text, 11), contentWidth) + 8; n += 1; }
       const next = parts[n];
       if (next && next.t === "photos" && preset !== "insurance") {
-        pending = next.cells.map(laid).filter(Boolean);
+        pending = next.cells.map((c) => laid(c, next.single && !fullWidth)).filter(Boolean);
         const r = chunked(pending, cols)[0];
-        room += r ? rowH(r) - Math.max(...r.map((l) => l.h)) * 0.15 : 0;
+        room += r ? rowH(r) - (r[0].single ? 0 : Math.max(...r.map((l) => l.h)) * 0.15) : 0;
       } else if (next && next.t === "photos") {
-        pendingEvidence = next.cells.length ? evidence(next.cells[0]) : null;
+        pendingEvidence = next.cells.length ? evidence(next.cells[0], next.single && !fullWidth) : null;
         room += pendingEvidence ? pendingEvidence.height : 0;
-      } else room += 40;
+      } else if (next && next.t === "other") room += 110;      // an estimate's title and first lines
+      else room += 40;
       heading(part.text, Math.min(room, bottom - margin - 40));
     } else if (part.t === "text") d.text(part.text, 11, { after: 8 });
     else if (part.t === "bullets") d.words(part.block);
     else if (part.t === "glance") glance(part.entries);
     else if (part.t === "photos") {
       if (preset === "insurance") part.cells.forEach((c, n) => {
-        const ev = n === 0 && pendingEvidence ? pendingEvidence : evidence(c);
+        const ev = n === 0 && pendingEvidence ? pendingEvidence : evidence(c, part.single && !fullWidth);
         if (n === 0) pendingEvidence = null;
         if (ev) ev.draw();
       });
       else {
-        const rows = pending || part.cells.map(laid).filter(Boolean);
+        const rows = pending || part.cells.map((c) => laid(c, part.single && !fullWidth)).filter(Boolean);
         pending = null;
         chunked(rows, cols).forEach(gridRow);
       }

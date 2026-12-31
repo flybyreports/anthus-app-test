@@ -4,7 +4,7 @@
 
 import { api } from "../api.js";
 import { photoLedHeader } from "../config.js";
-import { store, team, report, job, photo, blocksOf, photosOf, signoffIsOld } from "../store.js";
+import { store, team, report, job, photo, visit, blocksOf, photosOf, signoffIsOld, loadShares, shareFor, localDay, dayDate } from "../store.js";
 import { layout, PAGE, ASCENT } from "./layout.js";
 import { styleFor, coverFor, companyName, presetChoice } from "./look.js";
 import { parseEstimate } from "../estimate.js";
@@ -69,9 +69,10 @@ function meters(lat1, lon1, lat2, lon2) {
   return 6371000 * 2 * Math.asin(Math.sqrt(a));
 }
 // "Rear slope · Nov 15, 2026 at 9:41 AM · On site ✓ · 37.80440° N, 122.27120° W": the line under a photo.
-// `client`: the line the phones print under a photo in a client copy since 30 Dec 2026 (SitePhoto.clientPhotoLine on
-// both phones): a photo with no place recorded says nothing about it, and the coordinates are plain decimals
-// ("37.80440, -122.27120"). The Word copy (docx.js) prints that line, as the phones' Word copies do.
+// `client`: the line the phones print under a photo in a client copy (SitePhoto.clientPhotoLine on both phones): a photo
+// with no place recorded says nothing about it, and since the owner's report review of 31 Dec 2026 it never carries the
+// coordinates: only Insurance documentation prints them (its labeled details, preset.js evidenceFacts). "On site ✓" stays,
+// since it comes from the real check against the job's pin. The Word copy (docx.js) prints that line, as the phones' do.
 // `pinRule` (the Step 2 presets, as both phones' clientPhotoLine): "On site ✓" only against a pin a person set (see pinFromCapture).
 function stampText(p, j, client = false, pinRule = false) {
   const d = p.data, parts = [];
@@ -83,7 +84,7 @@ function stampText(p, j, client = false, pinRule = false) {
   else if (jlat !== null && jlon !== null && meters(lat, lon, jlat, jlon) < 200 && !(pinRule && pinFromCapture(j))) parts.push("On site ✓");
   let s = parts.join(" · ");
   if (d.videoFileName) s = "Video still · " + s;
-  if (lat !== null && lon !== null) s += " · " + (client ? `${lat.toFixed(5)}, ${lon.toFixed(5)}` : coordinateText(lat, lon));
+  if (lat !== null && lon !== null && !client) s += " · " + coordinateText(lat, lon);
   return s;
 }
 const displayName = (p) => p.data.annotatedFileName || p.data.fileName || "";
@@ -180,6 +181,16 @@ export async function model(reportId, assets, choice = {}) {
   let preparedBy = choice.preparedBy !== undefined ? choice.preparedBy : named ? named[1].trim() : (store.user && store.user.name) || "";
   for (const c of [company, teamName]) if (c && preparedBy.endsWith(", " + c)) preparedBy = preparedBy.slice(0, -c.length - 2);
   const created = Number(d.createdAt) || r.updatedAt || Date.now();
+  // "Visit date" (owner's report review, 31 Dec 2026): a report tied to a visit (its `visitID`, written by the app that
+  // started it from the visit) on another day than the report's own date. Never a date worked out from the photos.
+  const v = typeof d.visitID === "string" && d.visitID ? visit(d.visitID) : null;
+  const vDay = v && typeof v.data.day === "string" ? dayDate(v.data.day) : null;
+  const visitDate = vDay && localDay(vDay) !== localDay(new Date(created)) ? { short: dateShort(vDay.getTime()), long: dateLong(vDay.getTime()) } : null;
+  // The client link (the job's, when it has one): the QR code in the optional footer.
+  const needLink = !!(team() && team().teamSettings && team().teamSettings.reportFooter && team().teamSettings.reportFooter.on);
+  if (needLink && store.shares === null) { try { await loadShares(); } catch (e) { if (e && e.kind === "signedout") throw e; } }
+  const share = needLink ? shareFor(d.jobID) : null;
+  const footer = await footerFor(team(), share);
   const logoPic = logo ? assets.map.get("company-logo.png") : null;
   let signoff = null;
   if (d.signoffAt && d.signoffName) {
@@ -191,7 +202,7 @@ export async function model(reportId, assets, choice = {}) {
     if (d.signoffMethod === "link") signoff = { ...signoff, link: true, old: signoffIsOld(r), how: "", sig: null };
   }
   const m = {
-    reportTitle: d.title || "", reportType: d.reportType || "", dateShort: dateShort(created), dateLong: dateLong(created),
+    reportTitle: d.title || "", reportType: d.reportType || "", dateShort: dateShort(created), dateLong: dateLong(created), visitDate,
     style: styleFor(own, look), cover, coverOwn: typeof own.cover === "string" && !!own.cover, coverPhotoID: d.coverPhotoID || "",
     company, colour: look.colour, preparedBy,
     job: j ? { name: j.data.name || "", address: j.data.address || "", contactName: j.data.contactName || "",
@@ -199,14 +210,52 @@ export async function model(reportId, assets, choice = {}) {
     // A Step 2 preset, when the report's own style is one (look.js presetChoice); null prints the classic looks as before.
     preset: presetChoice(own.style),
     jobPhotos: coverRec ? { [coverRec.id]: info(coverRec) } : {},
-    blocks: blocks.map((b) => ({ kind: b.kind, text: b.text, items: b.items, photo: b.rec ? info(b.rec) : null, ...(b.estimate ? { estimate: b.estimate } : {}) })),
+    blocks: blocks.map((b) => ({ kind: b.kind, text: b.text, items: b.items, photo: b.rec ? info(b.rec) : null, ...(b.estimate ? { estimate: { ...b.estimate, goodUntil: goodUntil(b.estimate.goodForDays, Number(d.submittedAt) || created) } } : {}) })),
     // Estimates print only while the company has them on (an admin's switch, as on the phones); off, the block is left out
     // and nothing is deleted.
     estimatesOn: !!(team() && team().estimates && team().estimates.on),
+    // The printed estimate (owner's report review, 31 Dec 2026) is titled just "Estimate" (as the phones: a report's
+    // version is a fingerprint, not a number) and says "Good until <date>" (see goodUntil below).
+    footer: footer && { ...footer, company },
     photoLedHeader,      // an experiment, "today" unless asked for on localhost (see config.js)
     signoff, logo: logoPic ? { key: "company-logo.png", w: logoPic.w, h: logoPic.h } : null,
   };
   return { m, missing, look };
+}
+
+// "Good until Jan 30, 2027": the day the estimate was issued plus its days, in the report's date format; "" without days.
+function goodUntil(days, issuedAt) {
+  if (!(Number.isSafeInteger(days) && days >= 1)) return "";
+  const t = new Date(issuedAt);
+  t.setDate(t.getDate() + days);
+  return `Good until ${dateShort(t.getTime())}`;
+}
+
+// The optional report footer (owner's report review, 31 Dec 2026; the team setting `reportFooter`, off by default): the
+// company's contact details that are set (phone, email, website; empty ones are left out) and, when the job has a client
+// link, a QR code to it labeled "View your job online". Null when it is off, or on with nothing to show.
+export const QR_LABEL = "View your job online";
+let qrLib = null;
+async function footerFor(t, share) {
+  const f = t && t.teamSettings && t.teamSettings.reportFooter;
+  if (!f || f.on !== true) return null;
+  const details = [f.phone, f.email, f.website].map((x) => String(x || "").trim()).filter(Boolean);
+  const link = share && typeof share.url === "string" && share.url ? share.url : null;
+  if (!details.length && !link) return null;
+  let qr = null;
+  if (link) {
+    try {
+      qrLib = qrLib || (await import("../../vendor/qrcode-generator.mjs")).default;
+      const code = qrLib(0, "M");
+      code.addData(link, "Byte");
+      code.make();
+      const n = code.getModuleCount();
+      qr = { n, dark: Array.from({ length: n }, (_, r) => Array.from({ length: n }, (_, c) => code.isDark(r, c))) };
+    } catch { qr = null; }      // no code rather than a wrong one; the contact details still print
+  }
+  if (!details.length && !qr) return null;
+  // `company`: the name for the one-line form in the page foot (layout.js), used when the block would need a page of its own.
+  return { details, fields: { phone: String(f.phone || "").trim(), email: String(f.email || "").trim(), website: String(f.website || "").trim() }, link: qr ? link : null, qr, company: "" };
 }
 
 // The name the phone gives the file: the report's title, without the letters a file name cannot hold.
