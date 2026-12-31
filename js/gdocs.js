@@ -36,6 +36,9 @@ async function make(r, button, fallback) {
   const { makeDocx } = await import("./docx.js");
   const word = makeDocx(r.id);
   const client = google.accounts.oauth2.initCodeClient({ client_id: CLIENT_ID, scope: SCOPE, ux_mode: "popup", select_account: false,
+    // Google's window can skip asking which account when it already has this one (people often use the same address);
+    // Google ignores the hint otherwise.
+    login_hint: (store.user && store.user.email) || undefined,
     callback: async (resp) => {
       if (!resp || !resp.code) { notice("Google Docs wasn't allowed, so nothing was made. You can use Download Word instead."); return; }
       button.disabled = true; button.lastChild.textContent = "Making the Google Doc…"; announce("Making the Google Doc…");
