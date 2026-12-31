@@ -624,20 +624,20 @@ function layoutOnce(m, measure, opts) {
     const goodA = e.goodUntil ? attr(e.goodUntil, 9.5, { color: MUTED }) : null;
     const tailH = tails.reduce((sum, [l, , size, o]) => sum + rowParts(l, size, o).h + 5, 0) + (goodA ? height(goodA, contentWidth) + 4 : 0);
     const sum = (list) => list.reduce((x, v) => x + v, 0);
-    const whole = titleH + sum(itemH) + tailH;
-    // The column header of a long estimate ("Item", "Amount", in the muted label style of "Address" and "Date"), at its
-    // start and again at the top of each page it carries on to.
+    const headerH = 9.5 * LINE + 3 + 5;
+    const whole = titleH + headerH + sum(itemH) + tailH;
+    // The column header of every estimate, as the phones print it ("Item", "Amount", in the muted label style of
+    // "Address" and "Date"), at its start and again at the top of each page a long one carries on to.
     const header = () => {
       const a = attr("Item", 9.5, { color: MUTED }), r = attr("Amount", 9.5, { color: MUTED });
       drawAt(a, margin, y); drawAt(r, margin + contentWidth - wide(r.s, r), y);
       y += 9.5 * LINE + 3; line(y, { width: 0.6 }); y += 5;
     };
-    const headerH = 9.5 * LINE + 3 + 5;
     if (whole <= bottom - margin) ensure(whole);           // the title, items, total and "Good until" together when they fit
     else ensure(titleH + headerH + sum(itemH.slice(0, 3)));
     text("Estimate", 13, { weight: "bold", color: brand, before: 10, after: 8 });
     const long = whole > bottom - margin;
-    if (long) header();
+    header();
     const n = e.items.length;
     e.items.forEach((it, i) => {
       // A long estimate may also carry on to a new page before any item but the last two, to make room for the report
@@ -649,7 +649,7 @@ function layoutOnce(m, measure, opts) {
       }
       // The total never goes on without at least the last two items.
       const need = i === Math.max(0, n - 2) ? sum(itemH.slice(i)) + tailH : itemH[i];
-      if (y + need > bottom) { newPage(); if (long) header(); }
+      if (y + need > bottom) { newPage(); header(); }
       row(it.what, t.amounts[i] !== null ? money(t.amounts[i]) : "", 11, { sub: itemSub(e, it) });
       line(y, { width: 0.6 }); y += 5;
     });
