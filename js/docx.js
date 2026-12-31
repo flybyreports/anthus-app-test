@@ -1,0 +1,322 @@
+// "Download Word (.docx)": the report as an editable Word document, the same file the Android app's Word copy makes
+// (DocxExporter.kt, the classic layout; the Step 2 presets are not offered anywhere yet). A real document: named styles
+// in Arial, real bulleted lists, photos as inline pictures with their captions, two across in plain tables whose rows
+// never split, a header with the company's name and a footer with the report's name and the page number.
+// It is an editable copy, so the sign-off signature is left out (the sign-off sentence stays).
+//
+// What goes in comes from the same model as the office's PDF (pdf/make.js: blocks, photos, company look, the line
+// under each photo), so the Word file holds what the PDF holds. The line under a photo is the phones' client-copy line
+// (`clientLine` in make.js), as in the phones' Word copies. On top of it this applies the phone's rule for what a
+// client copy shows (ClientBlocks): no empty headings, text or lists, no unanswered checklist lines, and no heading
+// with nothing under it. Making the file never changes the report and never marks it sent or submitted.
+//
+// The file is put together here in the browser: Word's format is a zip of XML parts, written below with no library
+// (stored, not compressed: the photos are JPEG already).
+
+import { model, newAssets, jpeg } from "./pdf/make.js";
+import { STANDARD } from "./pdf/look.js";
+
+const EMU = 914400;                           // Word's units per inch
+// Page and margins in twentieths of a point: US Letter, 0.75 inch all round.
+const PAGE_W = 12240, PAGE_H = 15840, MARGIN = 1080, TEXT_W = PAGE_W - 2 * MARGIN;
+// The longest side a photo is stored at: sharp at full width in print, never made bigger than it is.
+export const PHOTO_MAX_PX = 2000;
+// Sizes in half-points, as Word counts them.
+const TITLE_SZ = 44, H1_SZ = 28, H2_SZ = 26, BODY_SZ = 22, CAPTION_SZ = 20, META_SZ = 19;
+const META_INK = "595959";                    // gray for metadata: 7:1 against white, clear in print
+export const NOTE = "Editable copy of the report created in Anthus.";
+
+const XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+const NS_W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+const NS_R = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+const NS_WP = 'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"';
+const REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
+  .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "");
+
+// The company's report color made dark enough to read as words on white: the phone's ReportColour.ink, in whole
+// numbers as the phone works it out, so the hex written is the phone's to the digit.
+function accentHex(colour) {
+  const h = String(colour ?? "").trim().replace(/^#/, "");
+  const rgb = /^[0-9a-fA-F]{6}$/.test(h) ? parseInt(h, 16) : parseInt(STANDARD, 16);
+  const r = (rgb >> 16) & 255, g = (rgb >> 8) & 255, b = rgb & 255;
+  const lum = (v) => { const lin = (c) => { const x = c / 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); };
+    return 0.2126 * lin((v >> 16) & 255) + 0.7152 * lin((v >> 8) & 255) + 0.0722 * lin(v & 255); };
+  const contrastWhite = (v) => 1.05 / (lum(v) + 0.05);
+  let out = rgb, k = 1.0;
+  while (contrastWhite(out) < 4.5 && k > 0.05) {
+    k -= 0.05;
+    out = (Math.trunc(r * k) << 16) | (Math.trunc(g * k) << 8) | Math.trunc(b * k);
+  }
+  return out.toString(16).toUpperCase().padStart(6, "0");
+}
+
+// ---- What a client copy shows (the phone's ClientBlocks) ----
+const UNANSWERED = /^#\d+ [\s\S]*? Not answered\.( Note: [\s\S]*)?$/;
+const listItems = (b) => (b.items || []).flatMap((s) => String(s ?? "").split("\n")).filter((s) => s.trim() && !UNANSWERED.test(s.trim()));
+function hasContent(b) {
+  switch (b.kind) {
+    case "title": case "meta": return true;
+    case "bullets": return listItems(b).length > 0;
+    case "photo": return !!b.photo;
+    case "estimate": return false;            // the office does not show estimates yet (see the note at the end)
+    default: return !!String(b.text || "").trim();
+  }
+}
+export function visible(blocks) {
+  const kept = blocks.filter(hasContent);
+  return kept.filter((b, i) => {
+    if (b.kind !== "heading") return true;
+    const next = kept.slice(i + 1).find((x) => x.kind !== "title" && x.kind !== "meta");
+    return !!next && next.kind !== "heading";
+  });
+}
+
+// ---- Pieces of the document, as the phone writes them ----
+function runs(text, o = {}) {
+  return String(text).split("\n").map((line, i) => {
+    const rpr = (o.bold ? "<w:b/>" : "") + (o.caps ? "<w:caps/>" : "") + (o.color ? `<w:color w:val="${o.color}"/>` : "") +
+      (o.size ? `<w:sz w:val="${o.size}"/><w:szCs w:val="${o.size}"/>` : "");
+    return (i > 0 ? "<w:r><w:br/></w:r>" : "") + `<w:r>${rpr ? `<w:rPr>${rpr}</w:rPr>` : ""}<w:t xml:space="preserve">${esc(line)}</w:t></w:r>`;
+  }).join("");
+}
+function para(text, o = {}) {
+  const spacing = o.before == null && o.after == null ? "" : "<w:spacing" + (o.before != null ? ` w:before="${o.before}"` : "") + (o.after != null ? ` w:after="${o.after}"` : "") + "/>";
+  const ppr = (o.style ? `<w:pStyle w:val="${o.style}"/>` : "") + (o.keepNext ? "<w:keepNext/>" : "") +
+    // The list is named on the paragraph as well as in its style, which every editor reads.
+    (o.bullet ? '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>' : "") + spacing;
+  return `<w:p>${ppr ? `<w:pPr>${ppr}</w:pPr>` : ""}${runs(text, o)}</w:p>`;
+}
+// A picture placed in the text (inline, never floating), `inches` wide, kept with the caption under it.
+function picture(relId, n, inches, ratio) {
+  const cx = Math.trunc(inches * EMU), cy = Math.trunc(inches * ratio * EMU);
+  return '<w:p><w:pPr><w:pStyle w:val="Picture"/><w:keepNext/></w:pPr><w:r><w:drawing>' +
+    `<wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${n}" name="Picture ${n}"/>` +
+    '<wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr>' +
+    '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
+    `<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${n}" name="Picture ${n}"/><pic:cNvPicPr/></pic:nvPicPr>` +
+    `<pic:blipFill><a:blip r:embed="${relId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
+    `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>` +
+    "</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>";
+}
+
+function styles(accent) {
+  const sz = (n) => `<w:sz w:val="${n}"/><w:szCs w:val="${n}"/>`;
+  const pStyle = (id, name, ppr, rpr, o = {}) => {
+    const basedOn = o.basedOn === undefined ? "Normal" : o.basedOn;
+    return `<w:style w:type="paragraph" w:styleId="${id}"><w:name w:val="${name}"/>` + (basedOn ? `<w:basedOn w:val="${basedOn}"/>` : "") +
+      (o.next ? `<w:next w:val="${o.next}"/>` : "") + "<w:qFormat/>" +
+      `<w:pPr>${ppr}${o.heading != null ? `<w:outlineLvl w:val="${o.heading}"/>` : ""}</w:pPr><w:rPr>${rpr}</w:rPr></w:style>`;
+  };
+  return XML + `<w:styles ${NS_W}>` +
+    `<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="Arial" w:cs="Arial"/>${sz(BODY_SZ)}` +
+    '<w:lang w:val="en-US"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="264" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>' +
+    `<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="Arial" w:cs="Arial"/>${sz(BODY_SZ)}</w:rPr></w:style>` +
+    pStyle("Title", "Title", '<w:keepNext/><w:spacing w:before="0" w:after="60"/>', `<w:b/>${sz(TITLE_SZ)}`) +
+    pStyle("Subtitle", "Subtitle", '<w:keepNext/><w:spacing w:before="0" w:after="120"/>', `<w:color w:val="404040"/>${sz(H2_SZ)}`) +
+    pStyle("Heading1", "heading 1", '<w:keepNext/><w:keepLines/><w:spacing w:before="280" w:after="100"/>', `<w:b/><w:color w:val="${accent}"/>${sz(H1_SZ)}`, { next: "Normal", heading: 0 }) +
+    pStyle("Heading2", "heading 2", '<w:keepNext/><w:keepLines/><w:spacing w:before="200" w:after="80"/>', `<w:b/>${sz(H2_SZ)}`, { next: "Normal", heading: 1 }) +
+    pStyle("Caption", "caption", '<w:keepNext/><w:spacing w:before="40" w:after="20"/>', `<w:b/>${sz(CAPTION_SZ)}`) +
+    pStyle("Metadata", "Metadata", '<w:spacing w:before="0" w:after="200"/>', `<w:color w:val="${META_INK}"/>${sz(META_SZ)}`) +
+    pStyle("Picture", "Picture", '<w:spacing w:before="60" w:after="40"/>', "") +
+    pStyle("ListBullet", "List Bullet", '<w:numPr><w:numId w:val="1"/></w:numPr><w:spacing w:after="60"/><w:ind w:left="360" w:hanging="360"/>', "") +
+    pStyle("Header", "header", '<w:spacing w:after="0"/>', `<w:color w:val="${META_INK}"/>${sz(META_SZ)}`) +
+    pStyle("Footer", "footer", `<w:tabs><w:tab w:val="right" w:pos="${TEXT_W}"/></w:tabs><w:spacing w:after="0"/>`, `<w:color w:val="${META_INK}"/>${sz(META_SZ)}`) +
+    '<w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:tblPr><w:tblInd w:w="0" w:type="dxa"/>' +
+    '<w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>' +
+    "</w:styles>";
+}
+// One bulleted list: a round bullet in the report color.
+const numbering = (accent) => XML + `<w:numbering ${NS_W}>` +
+  '<w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="singleLevel"/><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/>' +
+  '<w:lvlText w:val="•"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="360" w:hanging="360"/></w:pPr>' +
+  `<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:color w:val="${accent}"/></w:rPr></w:lvl></w:abstractNum>` +
+  '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>';
+// Footer: the report's name on the left, "Page N" on the right (an automatic page number).
+const footer = (name) => XML + `<w:ftr ${NS_W} ${NS_R}><w:p><w:pPr><w:pStyle w:val="Footer"/></w:pPr>${runs(name)}<w:r><w:tab/></w:r>` +
+  '<w:r><w:t xml:space="preserve">Page </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>' +
+  '<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:ftr>';
+// Header: the company's name on pages after the first (the first has its own heading); empty for the first page's.
+const header = (text) => XML + `<w:hdr ${NS_W} ${NS_R}><w:p><w:pPr><w:pStyle w:val="Header"/></w:pPr>` + (text ? runs(text, { caps: true }) : "") + "</w:p></w:hdr>";
+
+// The name the phone gives the file: the report's printed title, without the letters a file name cannot hold.
+export const docxName = (title) => ((String(title || "").replace(/[/\\?%*|"<>:]/g, "-").trim()) || "Report") + ".docx";
+
+// The photo for the copy: never more than PHOTO_MAX_PX on its long side, never made bigger (the size jpeg() makes).
+function copySize(a) {
+  const scale = Math.min(1, PHOTO_MAX_PX / Math.max(a.w, a.h));
+  return { w: Math.max(1, Math.round(a.w * scale)), h: Math.max(1, Math.round(a.h * scale)) };
+}
+
+// Writes the Word file from the PDF's model (make.js `model`). Returns { files, title } where files are the zip's parts.
+export async function parts(m, assets) {
+  const accent = accentHex(m.colour);
+  const company = String(m.company || "");
+  const blocks = visible(m.blocks);
+  const titleBlock = blocks.find((b) => b.kind === "title");
+  const printedTitle = String((titleBlock && titleBlock.text) || "").trim() || String(m.reportTitle || "").trim() || "Report";
+  const media = [];      // [name in the document, bytes]
+  const addMedia = (bytes, png, w, h) => {
+    media.push([`image${media.length + 1}.${png ? "png" : "jpg"}`, bytes]);
+    return [`rImg${media.length}`, h / Math.max(w, 1)];
+  };
+  let body = "", pic = 0;
+
+  const jobName = String((m.job && m.job.name) || "").trim();
+  const split = !!jobName && printedTitle.startsWith(jobName + " · ") && printedTitle.length > jobName.length + 3;
+  if (m.logo) {
+    const a = assets.map.get(m.logo.key);
+    if (a && a.blob) {
+      const [rel, ratio] = addMedia(new Uint8Array(await a.blob.arrayBuffer()), true, a.w, a.h); pic += 1;
+      body += picture(rel, pic, Math.min(1.6, 0.6 / ratio), ratio);
+    }
+  }
+  if (company.trim()) body += para(company, { bold: true, color: accent, size: META_SZ, caps: true, after: 60 });
+  body += para(split ? printedTitle.slice(jobName.length + 3) : printedTitle, { style: "Title" });
+  if (split) body += para(jobName, { style: "Subtitle" });
+  const facts = [["Address", (m.job && m.job.address) || ""], ["Date", m.dateLong], ["Prepared by", m.preparedBy || ""], ["Client", (m.job && m.job.contactName) || ""]]
+    .filter((f) => String(f[1]).trim());
+  // The facts as stacked "Label: value" lines that wrap, the labels in bold.
+  if (facts.length) body += '<w:p><w:pPr><w:spacing w:after="160"/></w:pPr>' +
+    facts.map((f, k) => (k > 0 ? "<w:r><w:br/></w:r>" : "") + runs(`${f[0]}: `, { bold: true, size: CAPTION_SZ }) + runs(f[1], { size: CAPTION_SZ })).join("") + "</w:p>";
+  body += para(NOTE, { style: "Metadata" });
+
+  // Photo numbers: counted over the photos the copy prints, so a photo whose picture could not be read keeps its number.
+  const numbers = new Map();
+  { let n = 0; for (const b of blocks) if (b.kind === "photo") numbers.set(b, ++n); }
+  const rest = blocks.filter((b) => b.kind !== "title" && b.kind !== "meta");
+  for (let i = 0; i < rest.length; i++) {
+    const b = rest[i], t = String(b.text || "").trim();
+    if (b.kind === "heading") { if (t) body += para(t, { style: "Heading1" }); }
+    else if (b.kind === "paragraph") { if (t) body += para(t); }
+    // Unanswered checklist lines are left out, as on the PDF.
+    else if (b.kind === "bullets") { for (const item of listItems(b)) body += para(item, { style: "ListBullet", bullet: true }); }
+    else if (b.kind === "photo") {
+      // Photos in a row go two across in a plain table, each with its caption underneath.
+      let n = 0;
+      while (i + n < rest.length && rest[i + n].kind === "photo") n++;
+      const run = rest.slice(i, i + n), cells = [];
+      for (const pb of run) {
+        const p = pb.photo, a = p && p.key ? assets.map.get(p.key) : null;
+        if (!a) continue;
+        const size = copySize(a);
+        const bytes = await jpeg(assets, p.key, PHOTO_MAX_PX, 0.85);
+        pic += 1;
+        const [rel, ratio] = addMedia(bytes, false, size.w, size.h);
+        const wide = run.length === 1 ? 5.0 : 3.25;
+        const w = wide * ratio > 4.2 ? 4.2 / ratio : wide;           // tall photos are kept to a sensible height
+        const cap = String(pb.text || "").trim();
+        cells.push(picture(rel, pic, w, ratio) + para(`Photo ${numbers.get(pb) || 0}` + (cap ? ` · ${cap}` : ""), { style: "Caption" }) + para(p.clientLine || p.stamp, { style: "Metadata" }));
+      }
+      if (cells.length === 1) body += cells[0];
+      else for (let k = 0; k < cells.length; k += 2) {
+        // Two equal cells; the row never splits across pages and has no set height. An unpaired last photo keeps the
+        // same width, at the left.
+        const cell = TEXT_W / 2;
+        body += `<w:tbl><w:tblPr><w:tblW w:w="${TEXT_W}" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>` +
+          `<w:tblGrid><w:gridCol w:w="${cell}"/><w:gridCol w:w="${cell}"/></w:tblGrid><w:tr><w:trPr><w:cantSplit/></w:trPr>`;
+        for (let c = 0; c < 2; c++) body += `<w:tc><w:tcPr><w:tcW w:w="${cell}" w:type="dxa"/></w:tcPr>${cells[k + c] || "<w:p/>"}</w:tc>`;
+        body += "</w:tr></w:tbl>";
+      }
+      i += n - 1;
+    }
+  }
+  // The sign-off sentence, without the signature picture (this is the editable copy).
+  const so = m.signoff;
+  if (so) {
+    body += para("Sign-off", { style: "Heading1" });
+    // An approval on the report link has no signature, so the copy does not point to one.
+    body += para(so.link ? `Approved by ${so.name} on the report link, ${so.when}.` : `Approved by ${so.who || so.name} on ${so.when}. The signature is on the PDF.`, { size: CAPTION_SZ });
+  }
+
+  // The company's name at the top of every page after the first, when there is one; the first page has its own.
+  const hasHeader = !!company.trim();
+  const sect = "<w:sectPr>" +
+    (hasHeader ? '<w:headerReference w:type="default" r:id="rHdr"/><w:headerReference w:type="first" r:id="rHdrFirst"/>' : "") +
+    '<w:footerReference w:type="default" r:id="rFtr"/><w:footerReference w:type="first" r:id="rFtr"/>' +
+    `<w:pgSz w:w="${PAGE_W}" w:h="${PAGE_H}"/><w:pgMar w:top="${MARGIN}" w:right="${MARGIN}" w:bottom="${MARGIN}" w:left="${MARGIN}" w:header="540" w:footer="540" w:gutter="0"/>` +
+    "<w:titlePg/></w:sectPr>";
+  const document = `${XML}<w:document ${NS_W} ${NS_R} ${NS_WP}><w:body>${body}${sect}</w:body></w:document>`;
+  const docRels = `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+    `<Relationship Id="rStyles" Type="${REL}/styles" Target="styles.xml"/>` +
+    `<Relationship Id="rNumbering" Type="${REL}/numbering" Target="numbering.xml"/>` +
+    `<Relationship Id="rFtr" Type="${REL}/footer" Target="footer1.xml"/>` +
+    (hasHeader ? `<Relationship Id="rHdr" Type="${REL}/header" Target="header1.xml"/><Relationship Id="rHdrFirst" Type="${REL}/header" Target="header2.xml"/>` : "") +
+    media.map((x, k) => `<Relationship Id="rImg${k + 1}" Type="${REL}/image" Target="media/${x[0]}"/>`).join("") + "</Relationships>";
+  const wml = "application/vnd.openxmlformats-officedocument.wordprocessingml";
+  const types = `${XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' +
+    '<Default Extension="jpg" ContentType="image/jpeg"/><Default Extension="png" ContentType="image/png"/>' +
+    `<Override PartName="/word/document.xml" ContentType="${wml}.document.main+xml"/>` +
+    `<Override PartName="/word/styles.xml" ContentType="${wml}.styles+xml"/>` +
+    `<Override PartName="/word/numbering.xml" ContentType="${wml}.numbering+xml"/>` +
+    `<Override PartName="/word/footer1.xml" ContentType="${wml}.footer+xml"/>` +
+    (hasHeader ? `<Override PartName="/word/header1.xml" ContentType="${wml}.header+xml"/><Override PartName="/word/header2.xml" ContentType="${wml}.header+xml"/>` : "") +
+    '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>';
+  const rels = `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+    `<Relationship Id="rId1" Type="${REL}/officeDocument" Target="word/document.xml"/>` +
+    '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>';
+  // The document's own title (shown by Word and Docs as the file's title), and who made it.
+  const core = `${XML}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/">` +
+    `<dc:title>${esc(printedTitle)}</dc:title>${hasHeader ? `<dc:creator>${esc(company)}</dc:creator>` : ""}</cp:coreProperties>`;
+
+  const files = [["[Content_Types].xml", types], ["_rels/.rels", rels], ["docProps/core.xml", core], ["word/document.xml", document],
+    ["word/_rels/document.xml.rels", docRels], ["word/styles.xml", styles(accent)], ["word/numbering.xml", numbering(accent)], ["word/footer1.xml", footer(printedTitle)]];
+  if (hasHeader) files.push(["word/header1.xml", header(company.trim())], ["word/header2.xml", header("")]);
+  for (const [name, bytes] of media) files.push([`word/media/${name}`, bytes]);
+  return { files, title: printedTitle };
+}
+
+// ---- A zip with its parts stored as they are ----
+const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(bytes) { let c = 0xFFFFFFFF; for (let i = 0; i < bytes.length; i++) c = CRC[(c ^ bytes[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+export function zip(files, at = new Date()) {
+  const enc = new TextEncoder();
+  const time = (at.getHours() << 11) | (at.getMinutes() << 5) | (at.getSeconds() >> 1);
+  const day = ((Math.max(1980, at.getFullYear()) - 1980) << 9) | ((at.getMonth() + 1) << 5) | at.getDate();
+  const chunks = [], central = [];
+  let offset = 0;
+  for (const [name, content] of files) {
+    const data = typeof content === "string" ? enc.encode(content) : content;
+    const nameBytes = enc.encode(name), crc = crc32(data);
+    const head = new DataView(new ArrayBuffer(30));
+    head.setUint32(0, 0x04034b50, true); head.setUint16(4, 20, true); head.setUint16(6, 0x0800, true); head.setUint16(8, 0, true);
+    head.setUint16(10, time, true); head.setUint16(12, day, true); head.setUint32(14, crc, true);
+    head.setUint32(18, data.length, true); head.setUint32(22, data.length, true); head.setUint16(26, nameBytes.length, true); head.setUint16(28, 0, true);
+    const dir = new DataView(new ArrayBuffer(46));
+    dir.setUint32(0, 0x02014b50, true); dir.setUint16(4, 20, true); dir.setUint16(6, 20, true); dir.setUint16(8, 0x0800, true); dir.setUint16(10, 0, true);
+    dir.setUint16(12, time, true); dir.setUint16(14, day, true); dir.setUint32(16, crc, true); dir.setUint32(20, data.length, true); dir.setUint32(24, data.length, true);
+    dir.setUint16(28, nameBytes.length, true); dir.setUint32(42, offset, true);
+    chunks.push(new Uint8Array(head.buffer), nameBytes, data);
+    central.push(new Uint8Array(dir.buffer), nameBytes);
+    offset += 30 + nameBytes.length + data.length;
+  }
+  const dirSize = central.reduce((s, c) => s + c.length, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+  end.setUint32(12, dirSize, true); end.setUint32(16, offset, true);
+  const all = [...chunks, ...central, new Uint8Array(end.buffer)];
+  const out = new Uint8Array(all.reduce((s, c) => s + c.length, 0));
+  let p = 0;
+  for (const c of all) { out.set(c, p); p += c.length; }
+  return out;
+}
+
+// The whole thing for one report: { bytes, name, missing } (missing: photos not uploaded from the phone yet, left out
+// as they are from the PDF). Reads the report; never writes anything.
+export async function makeDocx(reportId) {
+  const assets = newAssets();
+  const { m, missing } = await model(reportId, assets);
+  const { files, title } = await parts(m, assets);
+  return { bytes: zip(files), name: docxName(title), missing };
+}
+
+export const DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+export function save(bytes, name) {
+  const url = URL.createObjectURL(new Blob([bytes], { type: DOCX_TYPE }));
+  const a = document.createElement("a");
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}

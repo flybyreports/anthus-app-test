@@ -9,7 +9,7 @@
 // dropped or overwritten without that choice.
 
 import { api } from "./api.js";
-import { store, report, blocksOf, commentsOn, photo, personName, canChange, isLocked, putRecord, dropRecord } from "./store.js";
+import { store, report, blocksOf, commentsOn, photo, photosOf, personName, canChange, isLocked, putRecord, dropRecord } from "./store.js";
 import { h, add, icon, announce, when } from "./dom.js";
 import { photoFrame, openPhoto, photoAlt, notice } from "./photos.js";
 
@@ -174,11 +174,11 @@ function move(it, by) {
   announce(`Moved ${by < 0 ? "up" : "down"}. Now ${j + 1} of ${body.length}.`);
 }
 
-function insertAfter(after, kind) {
+function insertAfter(after, kind, extra = {}) {
   const { all } = parts();
   const at = all.indexOf(after);
   const id = crypto.randomUUID().toUpperCase();
-  const it = newItem(id, { reportID: ed.id, order: (Number(after.data.order) || 0) + 1, kind, text: "", items: kind === "bullets" ? [""] : [], aiDrafted: false, photoID: null }, 0, false);
+  const it = newItem(id, { reportID: ed.id, order: (Number(after.data.order) || 0) + 1, kind, text: "", items: kind === "bullets" ? [""] : [], aiDrafted: false, photoID: null, ...extra }, 0, false);
   it.baseJson = "null"; it.dirty = true;
   ed.items.set(id, it);
   let last = it.data.order;                    // everything after makes room, as on the phone
@@ -469,7 +469,8 @@ function block(it, where) {
     add(el, adder);
     if (isOpenHere) {
       add(el, h("div", { class: "adder-menu", role: "group", "aria-label": "Add here", onkeydown: (ev) => { if (ev.key === "Escape") { ev.stopPropagation(); ed.adder = ""; paint(); document.getElementById(`e-${it.id}-add`)?.focus(); } } },
-        choose("paragraph", "Text", "text"), choose("bullets", "Bulleted list", "list"), choose("heading", "Heading", "heading")));
+        choose("paragraph", "Text", "text"), choose("bullets", "Bulleted list", "list"), choose("heading", "Heading", "heading"),
+        h("button", { class: "btn btn-outline adder-choice", type: "button", id: `e-${it.id}-add-photo`, onclick: () => pickPhoto(it) }, icon("photo"), "Photo")));
     }
   }
   return el;
@@ -492,6 +493,23 @@ function bullets(it) {
         onclick: () => { items.splice(n, 1); redo(Math.min(n, items.length - 1)); announce("Item removed."); } }, icon("minus"))));
   });
   return add(wrap, ul, h("button", { class: "btn btn-text add-item", type: "button", id: `e-${it.id}-additem`, disabled: !!ed.frozen, onclick: () => { items.push(""); redo(items.length - 1); } }, "Add item"));
+}
+
+/// "Photo" in the add menu (owner's Office direction: insert existing evidence): a photo already taken on this job, chosen
+/// here. It goes in as the phones put one in: a photo block whose caption is the photo's own caption, to change freely.
+function pickPhoto(after) {
+  const rep = report(ed.id);
+  const list = rep ? photosOf(rep.data.jobID) : [];
+  document.getElementById("pick-photo")?.close();
+  const d = h("dialog", { class: "sheet", id: "pick-photo", "aria-labelledby": "pick-photo-h" },
+    h("header", { class: "sheet-top" }, h("h2", { id: "pick-photo-h", text: "Add a photo from this job" }),
+      h("button", { class: "icon-btn", type: "button", id: "pick-photo-close", "aria-label": "Close", title: "Close", onclick: () => d.close() }, icon("close"))),
+    h("div", { class: "sheet-body" }, !list.length ? h("p", { class: "muted", text: "This job has no photos yet. Photos taken on a phone or tablet for this job appear here." })
+      : h("ul", { class: "photo-grid pick-grid" }, list.map((p) => h("li", {}, h("button", { class: "photo-open", type: "button", id: `pick-${p.id}`, "aria-label": `Add ${photoAlt(p)}`,
+        onclick: () => { d.close(); insertAfter(after, "photo", { photoID: p.id, text: String(p.data.caption || "") }); } }, photoFrame(p)))))));
+  d.addEventListener("close", () => { d.remove(); if (!document.getElementById(`e-${after.id}-add`)) return; });
+  document.body.appendChild(d);
+  d.showModal();
 }
 
 function photoPart(it) {

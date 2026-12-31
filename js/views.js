@@ -11,13 +11,16 @@ import { h, add, icon, time, date, dayName, when, fullWhen, count, announce, sta
 import { photoFrame, openPhoto, download, notice, photoAlt } from "./photos.js";
 import { jobVisits, todayLine, dropVisits, assignVisit } from "./visits.js";
 import { jobPayments, todayPayments, paymentSettings, dropPayments } from "./payments.js";
+import { openNewReport } from "./newreport.js";
+import { googleButtons } from "./gdocs.js";
+import { attachments, deliveredBanner, loadDeliveries, latestDelivery, stateChip } from "./attach.js";
 import { teamTabs, peopleBlock, deleteSetting, activityPage, freshTeam, dropTeam } from "./team.js";
 export { visitsPage } from "./visits.js";
 export { paymentsPage } from "./payments.js";
 
 // Things the page remembers while it is open (not saved anywhere).
 export const has = { job: (id) => !!job(id), report: (id) => !!report(id) };
-export const ui = { jobSearch: "", reportFilter: "all", pdf: new Map(), confirmOff: "", askApproval: "", showLink: "", todayRange: "today" };      // todayRange: "today" | "week" (Last 7 days)      // askApproval: the job whose "Ask the client to approve" is switched on, before its link is created
+export const ui = { jobSearch: "", reportFilter: "all", pdf: new Map(), confirmOff: "", askApproval: "", showLink: "", todayRange: "today", reportSearch: "" };      // todayRange: "today" | "week" (Last 7 days)      // askApproval: the job whose "Ask the client to approve" is switched on, before its link is created
 
 const empty = (title, text, name = "photo") => h("div", { class: "empty" }, icon(name), h("p", { class: "empty-title", text: title }), h("p", { text }));
 const paneHead = (title, ...more) => h("header", { class: "pane-head" }, h("p", { class: "overline", text: team()?.name || "" }), h("h1", { text: title }), ...more);
@@ -128,30 +131,51 @@ export const jobsFirst = () => { const j = allJobs()[0]; return j ? { kind: "job
 
 // ---------------------------------------------------------------- Reports
 export function reportsList(route) {
+  // Search (owner's Office review, 31 Dec): by the report's title, or its job's name, customer or address. Newest first.
   const box = h("div", {});
   const all = allReports().filter((r) => job(r.data.jobID));
-  const shown = filtered(all);
   const tab = (key, label, n) => h("button", { class: "seg" + (ui.reportFilter === key ? " is-on" : ""), type: "button", id: `filter-${key}`, "aria-pressed": ui.reportFilter === key ? "true" : "false",
-    onclick: () => { ui.reportFilter = key; route.redraw(); } }, icon("check", "seg-check"), `${label} `, h("span", { class: "seg-n", text: `(${n})` }));
+    onclick: () => { ui.reportFilter = key; route.redraw(`filter-${key}`); } }, icon("check", "seg-check"), `${label} `, h("span", { class: "seg-n", text: `(${n})` }));
+  loadDeliveries(route);
+  const items = h("div", { class: "items", id: "report-results" });
+  const fill = () => {
+    items.textContent = "";
+    const q = ui.reportSearch.trim().toLowerCase();
+    const shown = filtered(all).filter((r) => !q || matches(r, q));
+    if (!store.loaded) return add(items, loading());
+    if (!shown.length) {
+      return add(items, q ? empty("No reports match that search", "Try part of the report's title, or the job's name, customer or address.", "search")
+        : ui.reportFilter === "drafts" ? empty("No drafts", "Reports your team has started but not yet submitted will be listed here.", "draft")
+        : ui.reportFilter === "submitted" ? empty("No submitted reports", "Reports appear here once someone on your team submits them.", "check")
+        : empty("No reports yet", "Reports your team makes in Anthus on a phone or tablet will be listed here, across all jobs.", "reports"));
+    }
+    for (const r of shown) {
+      const current = route.kind === "report" && route.id === r.id;
+      items.appendChild(h("a", { class: "item" + (current ? " is-current" : ""), id: `report-${r.id}`, href: `#/reports/report/${r.id}`, "aria-current": current ? "true" : null },
+        h("span", { class: "item-row" }, h("span", { class: "item-title", text: reportTitle(r) }), statusChip(isSubmitted(r))),
+        h("span", { class: "item-sub", text: job(r.data.jobID).data.name || "Untitled job" }),
+        deliveryLine(r) || h("span", { class: "item-meta", text: (isSubmitted(r) ? "Submitted " : "Last changed ") + when(reportTime(r)) + (r.data.signoffAt ? " · Signed off" : "") })));
+    }
+  };
+  const input = h("input", { class: "field", id: "report-search", type: "search", value: ui.reportSearch, placeholder: "Title, job, customer or address", autocomplete: "off",
+    oninput: (ev) => { ui.reportSearch = ev.target.value; fill(); } });
   add(box, paneHead("Reports",
+    newReportButton(route),
+    h("div", { class: "search" }, h("label", { for: "report-search", text: "Search reports" }), input),
     h("div", { class: "segs", role: "group", "aria-label": "Show" },
       tab("all", "All", all.length), tab("drafts", "Drafts", all.filter((r) => !isSubmitted(r)).length), tab("submitted", "Submitted", all.filter(isSubmitted).length))));
-  const items = h("div", { class: "items" });
-  if (!store.loaded) add(items, loading());
-  else if (!shown.length) {
-    add(items, ui.reportFilter === "drafts" ? empty("No drafts", "Reports your team has started but not yet submitted will be listed here.", "draft")
-      : ui.reportFilter === "submitted" ? empty("No submitted reports", "Reports appear here once someone on your team submits them.", "check")
-      : empty("No reports yet", "Reports your team makes in Anthus on a phone or tablet will be listed here, across all jobs.", "reports"));
-  }
-  for (const r of shown) {
-    const current = route.kind === "report" && route.id === r.id;
-    items.appendChild(h("a", { class: "item" + (current ? " is-current" : ""), id: `report-${r.id}`, href: `#/reports/report/${r.id}`, "aria-current": current ? "true" : null },
-      h("span", { class: "item-row" }, h("span", { class: "item-title", text: reportTitle(r) }), statusChip(isSubmitted(r))),
-      h("span", { class: "item-sub", text: job(r.data.jobID).data.name || "Untitled job" }),
-      h("span", { class: "item-meta", text: (isSubmitted(r) ? "Submitted " : "Last changed ") + when(reportTime(r)) })));
-  }
+  fill();
   return add(box, items);
 }
+/// After New report: the report opens, already in the editor, where the person was (Reports, or the job's page).
+const madeReport = (route, section) => (id) => { editor.open(id, route); location.hash = `#/${section}/report/${id}`; };
+const newReportButton = (route, jobId = "") => canChange() && h("button", { class: "btn btn-filled", type: "button", id: jobId ? "job-new-report" : "reports-new",
+  onclick: () => openNewReport({ jobId, opener: jobId ? "job-new-report" : "reports-new", onMade: madeReport(route, jobId ? route.section : "reports") }) }, "New report");
+/// In the Reports list, a report delivered as an edited PDF: "Edited PDF" (where the document came from), then its delivery
+/// status (Sent, Awaiting sign-off, Signed off) and when, alongside the report's own status chip.
+const deliveryLine = (r) => { const d = latestDelivery(r.id); return d && h("span", { class: "item-meta delivery-line", id: `report-delivery-${r.id}` },
+  h("strong", { text: "Edited PDF" }), ` · ${d.state === "signed_off" ? `Signed off by ${d.signedName || "the client"} · ` : d.state === "awaiting_signoff" ? "Awaiting sign-off · " : ""}Sent ${when(d.sentAt)}`); };
+const matches = (r, q) => { const j = job(r.data.jobID); return [reportTitle(r), j && j.data.name, j && j.data.contactName, j && j.data.address].some((v) => String(v || "").toLowerCase().includes(q)); };
 const filtered = (list) => list.filter((r) => ui.reportFilter === "all" || (ui.reportFilter === "submitted") === isSubmitted(r));
 export const reportsFirst = () => { const r = filtered(allReports().filter((x) => job(x.data.jobID)))[0]; return r ? { kind: "report", id: r.id } : null; };
 
@@ -260,8 +284,10 @@ export function jobPage(route) {
   // The phones' order: Visits, then Payments, then the rest.
   add(box, clientLink(j, route), jobVisits(j, route), jobPayments(j, route));
 
-  const reportBox = h("section", { class: "block" }, h("h2", {}, "Reports ", h("span", { class: "muted", text: `(${reports.length})` })));
-  if (!reports.length) add(reportBox, empty("No reports for this job yet", "Reports your team starts for this job on a phone or tablet will be listed here, marked Draft or Submitted.", "reports"));
+  const newBtn = newReportButton(route, j.id);
+  if (newBtn) newBtn.className = "btn btn-outline";      // a job page's secondary action, as Assign a visit
+  const reportBox = h("section", { class: "block" }, h("div", { class: "block-head" }, h("h2", {}, "Reports ", h("span", { class: "muted", text: `(${reports.length})` })), newBtn));
+  if (!reports.length) add(reportBox, empty("No reports for this job yet", "Reports for this job will be listed here, marked Draft or Submitted.", "reports"));
   else {
     const list = h("div", { class: "items items-card" });
     for (const r of reports) {
@@ -391,13 +417,16 @@ export function reportPage(route) {
   const approval = reportApproval(r), old = signoffIsOld(r);
 
   const box = h("div", { class: "page" }, backLink(route));
-  const pdfSlot = h("span", { class: "pdf-slot" });
+  // The report's actions. The stored PDF's buttons have a place of their own (pdfButton redraws it), so the Word
+  // download beside them stays put.
+  const pdfSlot = h("span", { class: "pdf-slot" }), storedPdf = h("span", { class: "pdf-slot" });
   add(box, h("header", { class: "page-head report-head" },
     h("div", {},
       h("p", { class: "overline" }, "Report for ", j ? h("a", { href: `#/${route.section}/job/${j.id}`, text: j.data.name || "Untitled job" }) : "a job that was removed"),
       h("h1", { id: "report-h1", text: title }),
       h("p", { class: "chips" }, statusChip(submitted),
-        approval && approval.state === "waiting" && (old || !d.signoffAt) ? h("span", { class: "chip chip-draft", id: "chip-approval" }, icon("waiting"), "Waiting for the client to approve")
+        approval && approval.state === "declined" ? h("span", { class: "chip chip-draft", id: "chip-approval" }, icon("close"), `Declined by ${approval.name}`)
+          : approval && approval.state === "waiting" && (old || !d.signoffAt) ? h("span", { class: "chip chip-draft", id: "chip-approval" }, icon("waiting"), "Waiting for the client to approve")
           : old ? h("span", { class: "chip chip-draft", id: "chip-approval" }, icon("signed"), "Approved for an earlier version")
           : d.signoffAt ? h("span", { class: "chip chip-ok" }, icon("signed"), "Signed off")
           : approval && approval.state === "waiting" ? h("span", { class: "chip chip-draft", id: "chip-approval" }, icon("waiting"), "Waiting for the client to approve")
@@ -405,7 +434,9 @@ export function reportPage(route) {
     !editing && pdfSlot));
   if (editing) add(box, editor.bar());       // its own row, so it stays in view while a long report scrolls
   const pdfNote = h("div", { class: "pdf-note" });
-  if (submitted && !editing) pdfButton(r, pdfSlot, pdfNote, route);
+  // A report delivered as an edited PDF has that PDF (in "Delivered" below); the Anthus PDF buttons and their "no PDF
+  // stored" note are for reports sent as Anthus made them.
+  if (submitted && !editing && !latestDelivery(r.id)) { add(pdfSlot, storedPdf); pdfButton(r, storedPdf, pdfNote, route); }
   // Editing is for admins and editors, on drafts nobody has signed. The phone's rule, said in one sentence when it applies.
   if (!editing && canChange()) {
     if (!isLocked(r)) {
@@ -424,8 +455,13 @@ export function reportPage(route) {
   if (submitted && !editing) add(box, pdfNote);
   // Finishing is for admins and editors too: any draft, signed off or not, can be previewed as the PDF and sent.
   if (!editing && sending.canSend(r)) add(pdfSlot, sending.sendButton(r, route, () => ui.pdf.set(`report-${r.id}.pdf`, true)));
-  if (editing) return add(box, h("div", { class: "report-layout" }, editor.column(), teamOnly(r)));
+  // An editable Word copy, for anyone who can read the report, draft or submitted. It only reads the report.
+  if (!editing) add(pdfSlot, wordButton(r), ...googleButtons(r, () => document.getElementById("download-word")?.focus()));
+  if (editing) return add(box, h("div", { class: "report-layout" }, editor.column(), teamOnly(r, route)));
 
+  // An edited PDF delivered as the final report: shown first, so it's clear which version the client has.
+  loadDeliveries(route);
+  add(box, deliveredBanner(r, route));
   // ---- The report as the client reads it ----
   const paper = h("article", { class: "paper", "aria-label": "Report, as your client reads it" }, h("h2", { class: "paper-title", text: title }), details && h("p", { class: "paper-meta", text: details }));
   const body = blocks.filter((b) => b.data.kind !== "title" && b.data.kind !== "meta");
@@ -460,11 +496,11 @@ export function reportPage(route) {
       d.signoffSignature && /^[A-Za-z0-9+/=]+$/.test(d.signoffSignature) && h("img", { class: "signature", alt: `Signature of ${d.signoffName || "the client"}`, src: "data:image/png;base64," + d.signoffSignature })));
   }
 
-  return add(box, h("div", { class: "report-layout" }, paper, teamOnly(r)));
+  return add(box, h("div", { class: "report-layout" }, paper, teamOnly(r, route)));
 }
 
 // ---- Team only: never part of what the client sees ----
-function teamOnly(r) {
+function teamOnly(r, route) {
   const d = r.data, blocks = blocksOf(r.id), submitted = isSubmitted(r);
   const notes = [];
   for (const b of blocks) for (const c of commentsOn(b.id)) notes.push({ c, b });
@@ -490,10 +526,24 @@ function teamOnly(r) {
     h("h2", { id: "to-title" }, icon("lock"), "Team only"),
     h("p", { class: "muted small", text: "Your client never sees anything in this panel." }),
     facts,
+    transcriptPart(r),
+    route && attachments(r, route),
     h("h3", { text: `To-dos (${todos.length})` }),
     todos.length ? h("ul", { class: "notes" }, todos.map((n) => note(n, true))) : h("p", { class: "muted small", text: "To-dos your team assigns on this report will appear here." }),
     h("h3", { text: `Comments (${comments.length})` }),
     comments.length ? h("ul", { class: "notes" }, comments.map((n) => note(n, false))) : h("p", { class: "muted small", text: "Comments your team leaves on this report will appear here." }));
+}
+
+/// "What you said" (owner's Office direction, 31 Dec 2026): the Walk & Talk recording's words, for the team only. Folded
+/// until opened; never part of the PDF, the Word copy, an email or a client link (none of them reads `transcript`).
+function transcriptPart(r) {
+  const t = String(r.data.transcript || "").trim();
+  if (!t) return null;
+  const words = t.split(/\s+/).length;
+  return h("details", { class: "transcript", id: "transcript" },
+    h("summary", { id: "transcript-open" }, h("span", { class: "transcript-title", text: "What you said" }), h("span", { class: "muted small", text: ` · ${count(words, "word")}` })),
+    h("p", { class: "muted small", text: "The Walk & Talk recording's words, as the phone heard them. For your team only." }),
+    h("p", { class: "transcript-text", id: "transcript-text", text: t }));
 }
 
 // ---- Editing: what app.js needs to keep the page being typed in from being rebuilt ----
@@ -508,7 +558,7 @@ export function refreshEditing(route) {
   const r = report(route.id);
   if (!r || !editor.refresh()) return false;
   const old = document.getElementById("team-only");
-  if (old) old.replaceWith(teamOnly(r));
+  if (old) old.replaceWith(teamOnly(r, route));
   const head = document.getElementById("report-h1"), t = editor.currentTitle();
   if (head && t !== null && head.textContent !== (t || "Untitled report")) head.textContent = t || "Untitled report";
   return true;
@@ -541,6 +591,28 @@ function pdfButton(r, slot, noteSlot, route) {
   if (ui.pdf.get(name) === true) return;
   // Not known yet, or not there when last asked (a phone may have uploaded it since): ask, and show what is true now.
   api.hasFile(store.teamId, name).then((yes) => { if (ui.pdf.get(name) !== yes) { ui.pdf.set(name, yes); draw(); } }, () => {});
+}
+
+// "Download Word (.docx)": the same Word file the Android app makes (docx.js). Making it reads the report and its
+// photos and changes nothing: the report is not marked sent or submitted, and nothing is uploaded.
+function wordButton(r) {
+  const label = "Download Word (.docx)";
+  return h("button", { class: "btn btn-outline", type: "button", id: "download-word", onclick: async (ev) => {
+    const b = ev.currentTarget;
+    if (b.disabled) return;
+    b.disabled = true; b.setAttribute("aria-busy", "true");
+    announce("Making the Word file…");
+    try {
+      const { makeDocx, save } = await import("./docx.js");
+      const { bytes, name, missing } = await makeDocx(r.id);
+      save(bytes, name);
+      announce("Word file downloaded.");
+      if (missing > 0) notice(`Word file downloaded. ${missing === 1 ? "1 photo hasn't" : `${missing} photos haven't`} finished uploading from the phone, so ${missing === 1 ? "it isn't" : "they aren't"} in it yet.`);
+    } catch (e) {
+      notice(e && e.kind === "offline" ? "Couldn't create the Word file. Check your internet connection and try again." : e && e.message === "gone" ? "This report was deleted by someone on your team." : "Couldn't create the Word file. Try again.");
+    }
+    b.disabled = false; b.removeAttribute("aria-busy");
+  } }, icon("download"), label);
 }
 
 function backLink(route) {

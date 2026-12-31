@@ -341,7 +341,7 @@ function askLeave(m, route) {
 
 // ---------------------------------------------------------------- "Editors can delete job content"
 // Renamed (owner, 31 Dec 2026; was "Editors can delete photos and reports"): the same setting, the same behavior.
-const DELETE_NAME = "Editors can delete job content", DELETE_MEANS = "When off, only admins can delete jobs, visits, photos and videos, reports and scanned docs. Editors can still change what's in a report.";
+const DELETE_NAME = "Editors can delete job content", DELETE_MEANS = "When off, only admins can delete jobs, visits, photos and videos, reports, scanned docs and edited copies. Editors can still change what's in a report.";
 const del = { saving: false, problem: "", team: "" };
 export function deleteSetting(t, route) {
   if (!knowsTeamSettings(t)) return null;

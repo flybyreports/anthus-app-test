@@ -68,6 +68,11 @@ export const api = {
   // Saves records. Each may carry `base`, the change number last seen for it: the service then refuses that record if
   // someone else changed it meanwhile, and the reply lists it under `conflicts` with their version (see editor.js).
   push: (team, records) => send("POST", `/teams/${team}/push`, { records }),
+  templates: (team) => send("GET", `/teams/${team}/templates`),
+  deliveries: (team) => send("GET", `/teams/${team}/deliveries`),
+  googleDoc: (team, body) => send("POST", `/teams/${team}/google-doc`, body),
+  deliver: (team, reportId, body) => send("POST", `/teams/${team}/reports/${reportId}/deliver`, body),
+  deliveredPdf: async (team, id) => (await send("GET", `/teams/${team}/deliveries/${id}.pdf`, undefined, true)).blob(),
   shares: (team) => send("GET", `/teams/${team}/shares`),
   // Payment requests (the service's docs/payments-contract.md). Settings: only a team admin may change them; send only
   // the fields to change. The reply is { settings }.
@@ -81,6 +86,7 @@ export const api = {
   file: async (team, name) => (await send("GET", `/teams/${team}/files/${encodeURIComponent(name)}`, undefined, true)).blob(),
   // The same route the phones upload photos and report PDFs through.
   putFile: (team, name, bytes, type) => send("PUT", `/teams/${team}/files/${encodeURIComponent(name)}`, undefined, false, { bytes, type }),
+  removeFile: (team, name) => send("DELETE", `/teams/${team}/files/${encodeURIComponent(name)}`),
   // Emails a report's PDF (already uploaded as report-{id}.pdf) to the client. Replies go to the person signed in.
   // `tzOffset` is how far this computer's clock is from UTC, so the date in the email is the date printed on the PDF.
   sendReport: (team, reportId, to, note, tzOffset) => send("POST", `/teams/${team}/reports/${encodeURIComponent(reportId)}/send`, { to, note, tzOffset }),

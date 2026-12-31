@@ -347,6 +347,9 @@ export function linkAsksFor(s) {
 export function linkApproval(s) {
   if (!s) return null;
   if (s.approval) return { state: s.approval.for_earlier_version ? "earlier" : "approved", name: s.approval.name || "the client", at: Number(s.approval.at) || 0 };
+  // The client declined the estimate as it is now (owner, 31 Dec 2026): a new version sent for approval is asked afresh.
+  const declined = ((s && s.declines) || []).filter((d) => d && d.current).pop();
+  if (s.ask_approval && declined) return { state: "declined", name: declined.name || "The client", at: Number(declined.at) || 0, reason: declined.reason || "" };
   return s.ask_approval ? { state: "waiting", earlier: earlierApproval(s, linkAsksFor(s)) } : null;
 }
 export function earlierApproval(s, reportId) {
