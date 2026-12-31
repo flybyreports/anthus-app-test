@@ -212,7 +212,7 @@ function enterCode(mode, email, devCode, note = "") {
       await signedIn(mode);
     } catch (e) {
       // Each new code replaces the one before it, so the usual cause is a code from an earlier email (owner's review, 31 Dec).
-      const why = /isn't right/.test(e.message || "") ? "That code isn't right. Use the code in the newest email: asking for a new code makes earlier ones stop working."
+      const why = /isn't right/.test(e.message || "") ? "Use the code from your newest email. Earlier codes no longer work."
         : /expired/.test(e.message || "") ? "That code has expired or was tried too many times. Send a new code and use the one in the newest email." : e.message;
       wrong(code, err, why); button.disabled = false; code.select();
     }
@@ -248,7 +248,7 @@ function enterCode(mode, email, devCode, note = "") {
       if (!first && !document.body.contains(resend)) return clearInterval(timer);      // the page moved on
       first = false;
       if (left <= 0) { clearInterval(timer); resend.disabled = false; resend.textContent = "Send a new code"; return; }
-      resend.disabled = true; resend.textContent = `Send a new code in ${left} s`; left--;
+      resend.disabled = true; resend.textContent = `Send a new code in ${left} ${left === 1 ? "second" : "seconds"}`; left--;
     };
     tick(); timer = setInterval(tick, 1000);
   };

@@ -620,19 +620,22 @@ function wordButton(r) {
 function comingUp() {
   if (!store.loaded) return null;
   const today = localDay(), end = addDays(today, 6);
-  const visits = allVisits().filter((v) => !visitDone(v) && v.data.day >= today && v.data.day <= end).slice(0, 6);
+  const open = allVisits().filter((v) => !visitDone(v) && v.data.day <= end);
+  // Today's remaining work first (including anything left from earlier days), then the visits ahead, then drafts.
+  const now = open.filter((v) => v.data.day <= today).slice(0, 8);
+  const ahead = open.filter((v) => v.data.day > today).slice(0, 8);
   const drafts = allReports().filter((r) => job(r.data.jobID) && !isSubmitted(r)).slice(0, 5);
-  if (!visits.length && !drafts.length) return null;
-  const box = h("div", { class: "page coming-up", id: "coming-up" }, h("h1", { text: "Coming up" }),
-    h("p", { class: "muted", text: "Choose something on the left to see it here, or pick up the next piece of work." }));
-  if (visits.length) add(box, h("section", { class: "block", "aria-labelledby": "cu-visits" }, h("h2", { id: "cu-visits", text: "Visits in the next 7 days" }),
-    h("div", { class: "items items-card" }, visits.map((v) => { const j = job(v.data.jobID);
-      return h("a", { class: "item", href: `#/today/job/${j.id}`, id: `cu-visit-${v.id}` }, h("span", { class: "item-title", text: j.data.name || "Untitled job" }),
-        h("span", { class: "item-sub", text: [dayLabelShort(v.data.day), v.data.time || "", personName(v.data.assigneeID) || v.data.assigneeName || ""].filter(Boolean).join(" · ") })); }))));
-  if (drafts.length) add(box, h("section", { class: "block", "aria-labelledby": "cu-drafts" }, h("h2", { id: "cu-drafts", text: "Drafts to finish" }),
-    h("div", { class: "items items-card" }, drafts.map((r) => h("a", { class: "item", href: `#/today/report/${r.id}`, id: `cu-draft-${r.id}` },
-      h("span", { class: "item-title", text: reportTitle(r) }), h("span", { class: "item-sub", text: `${job(r.data.jobID).data.name || "Untitled job"} · Last changed ${when(reportTime(r))}` }))))));
-  return box;
+  if (!now.length && !ahead.length && !drafts.length) return null;
+  const visitRow = (v) => { const j = job(v.data.jobID);
+    return h("a", { class: "item", href: `#/today/job/${j.id}`, id: `cu-visit-${v.id}` }, h("span", { class: "item-title", text: j.data.name || "Untitled job" }),
+      h("span", { class: "item-sub", text: [dayLabelShort(v.data.day), v.data.time || "", personName(v.data.assigneeID) || v.data.assigneeName || ""].filter(Boolean).join(" · ") })); };
+  const part = (id, title, rows) => rows.length && h("section", { class: "block", "aria-labelledby": id }, h("h2", { id, text: title }), h("div", { class: "items items-card" }, rows));
+  return h("div", { class: "page coming-up", id: "coming-up" }, h("h1", { text: "Coming up" }),
+    h("p", { class: "muted", text: "Open any of these to pick up the work, or choose something on the left." }),
+    part("cu-today", "Still to do today", now.map(visitRow)),
+    part("cu-ahead", "Visits in the next 7 days", ahead.map(visitRow)),
+    part("cu-drafts", "Drafts to finish", drafts.map((r) => h("a", { class: "item", href: `#/today/report/${r.id}`, id: `cu-draft-${r.id}` },
+      h("span", { class: "item-title", text: reportTitle(r) }), h("span", { class: "item-sub", text: `${job(r.data.jobID).data.name || "Untitled job"} · Last changed ${when(reportTime(r))}` })))));
 }
 const dayLabelShort = (day) => { const d = new Date(day + "T12:00:00"); const t = localDay(); return day === t ? "Today" : day === addDays(t, 1) ? "Tomorrow" : d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }); };
 
