@@ -171,7 +171,11 @@ function askEmail(mode, message) {
     if (!EMAIL.test(value)) return wrong(email, err, "Enter your email address, like you@company.com.");
     button.disabled = true; wrong(email, err, "");
     try { const got = await api.start(value); enterCode(mode, value, isLocal ? got.devCode : ""); }
-    catch (e) { wrong(email, err, e.message); button.disabled = false; }
+    catch (e) {
+      // A code was sent moments ago (the 30-second wait): that code still works, so go straight to entering it.
+      if (/just sent/.test(e.message || "")) return enterCode(mode, value, "", "A code was sent to this address a moment ago. Enter it here, or send a new one when the button allows.");
+      wrong(email, err, e.message); button.disabled = false;
+    }
   } },
     fieldBox("email", signup ? "Work email" : "Email address", email), err, button);
   titled(signup ? "Create your company" : "Sign in");
@@ -188,13 +192,13 @@ function askEmail(mode, message) {
 function signIn(message) { askEmail("signin", message); }
 function signUp(message) { askEmail("signup", message); }
 
-function enterCode(mode, email, devCode) {
+function enterCode(mode, email, devCode, note = "") {
   const err = errorLine("code-error");
   let lastTried = "";
   const code = h("input", { class: "field field-code", id: "code", type: "text", inputmode: "numeric", autocomplete: "one-time-code", maxlength: "6", pattern: "[0-9]{6}", required: true,
-    value: devCode || "", "aria-describedby": "code-hint" });
+    value: devCode || "", "aria-describedby": "code-sent" });
   const button = h("button", { class: "btn btn-filled btn-wide", type: "submit" }, mode === "signup" ? "Continue" : "Sign in");
-  const sent = h("p", { class: "field-hint", role: "status" });
+  const sent = h("p", { class: "field-hint", role: "status", text: note });
   const submit = async () => {
     const value = code.value.replace(/\D/g, "");
     if (value.length !== 6) return wrong(code, err, "Enter the six-digit code from the email.");
@@ -206,14 +210,19 @@ function enterCode(mode, email, devCode) {
       setToken(got.token); saveToken(got.token); saveUntil(got.expires);
       takeSession(got);
       await signedIn(mode);
-    } catch (e) { wrong(code, err, e.message); button.disabled = false; code.select(); }
+    } catch (e) {
+      // Each new code replaces the one before it, so the usual cause is a code from an earlier email (owner's review, 31 Dec).
+      const why = /isn't right/.test(e.message || "") ? "That code isn't right. Use the code in the newest email: asking for a new code makes earlier ones stop working."
+        : /expired/.test(e.message || "") ? "That code has expired or was tried too many times. Send a new code and use the one in the newest email." : e.message;
+      wrong(code, err, why); button.disabled = false; code.select();
+    }
   };
   // Pasting the email's text (or just the code) fills in the six digits and goes on by itself, as on the phones.
   // A code filled in by the browser or the phone's keyboard goes on by itself too. Typing it does not, so nobody is
   // hurried. A code already tried is never sent again by itself: it stays in the box to be corrected.
   const take = (text) => {
     const found = codeIn(text);
-    if (!found) { wrong(code, err, "No code found to paste. Copy the six digits from your email first."); return; }
+    if (!found) { wrong(code, err, "No six-digit code found in what you pasted. Copy the code from the newest email."); return; }
     code.value = found; wrong(code, err, "");
     if (found !== lastTried) submit();
   };
@@ -228,28 +237,38 @@ function enterCode(mode, email, devCode) {
     const filledIn = ev.inputType === "insertReplacementText" || ev.inputType === "insertFromPaste" || ev.inputType === undefined;
     if (digits.length === 6 && filledIn && digits !== lastTried) submit();
   });
-  const pasteButton = navigator.clipboard && navigator.clipboard.readText
-    ? h("button", { class: "btn btn-text", type: "button", id: "paste-code", onclick: async () => {
-        try { take(await navigator.clipboard.readText()); } catch { wrong(code, err, "This browser didn't allow pasting. Click in the box and paste with Ctrl+V or ⌘V."); }
-      } }, icon("paste"), "Paste code")
-    : null;
-  const resend = h("button", { class: "btn btn-text", type: "button", id: "resend", onclick: async () => {
+  // "Send a new code" waits 30 seconds after a code is sent (the service's own rule), counting down so nobody is told off.
+  const resend = h("button", { class: "btn btn-text", type: "button", id: "resend" }, "Send a new code");
+  let timer = null;
+  const wait = (seconds) => {
+    clearInterval(timer);
+    let left = seconds;
+    let first = true;
+    const tick = () => {
+      if (!first && !document.body.contains(resend)) return clearInterval(timer);      // the page moved on
+      first = false;
+      if (left <= 0) { clearInterval(timer); resend.disabled = false; resend.textContent = "Send a new code"; return; }
+      resend.disabled = true; resend.textContent = `Send a new code in ${left} s`; left--;
+    };
+    tick(); timer = setInterval(tick, 1000);
+  };
+  resend.onclick = async () => {
     resend.disabled = true; sent.textContent = ""; wrong(null, err, "");
     try {
       const got = await api.start(email);
       if (isLocal && got.devCode) code.value = got.devCode;
       lastTried = "";
-      sent.textContent = `A new code is on its way to ${email}. The old one no longer works.`;
-    } catch (e) { say(err, e.message); }
-    resend.disabled = false;
-  } }, "Send a new code");
+      sent.textContent = `A new code is on its way to ${email}. Use the newest email: the earlier code no longer works.`;
+      wait(30);
+    } catch (e) { say(err, e.message); resend.disabled = false; }
+  };
+  wait(30);
   const form = h("form", { novalidate: true, onsubmit: (ev) => { ev.preventDefault(); submit(); } },
     fieldBox("code", "Six-digit code", code),
-    h("div", { class: "code-tools" }, pasteButton, h("p", { class: "field-hint", id: "code-hint", text: "Copied the code from your email? Paste it here." })),
     err, button, sent);
   titled("Check your email");
   card(h("h1", { text: "Check your email" }),
-    h("p", { class: "muted" }, "We sent a six-digit code to ", h("strong", { text: email }), ". It works for 10 minutes. If it isn't there, look in your junk folder."),
+    h("p", { class: "muted", id: "code-sent" }, "We sent a six-digit code to ", h("strong", { text: email }), ". It works for 10 minutes. If it isn't there, look in your junk folder."),
     form,
     h("div", { class: "entry-links" }, resend,
       h("button", { class: "btn btn-text", type: "button", id: "other-email", onclick: () => askEmail(mode) }, "Use a different email")));
@@ -394,7 +413,9 @@ function route() {
 
 function buildShell() {
   app.textContent = "";
-  const nav = h("nav", { class: "rail", "aria-label": "Sections" }, h("p", { class: "rail-brand", "aria-hidden": "true" }, logo()));
+  // The test copy says so after sign-in too (owner's review, 31 Dec), so test and real are never mixed up.
+  const nav = h("nav", { class: "rail", "aria-label": "Sections" }, h("p", { class: "rail-brand", "aria-hidden": "true" }, logo()),
+    onTestServer && h("span", { class: "chip chip-test rail-test", id: "rail-test", title: "This copy of the page uses the test server, not the real one." }, "Test"));
   const links = {};
   for (const [key, label] of SECTIONS) {
     links[key] = h("a", { class: "rail-item", href: `#/${key}`, id: `nav-${key}` }, h("span", { class: "rail-icon" }, icon(key)), h("span", { class: "rail-label", text: label }));

@@ -4,7 +4,7 @@
 import { api } from "./api.js";
 import { store, team, canChange, personName, ROLE_NAMES, ROLE_MEANS, job, photo, report, photosOf, reportsOf, blocksOf, commentsOn,
   allJobs, allReports, recentActivity, isSubmitted, isSigned, isLocked, reportTime, photoTime, loadShares, shareFor, knowsSignoff, requiresSignoff, keepSignoff, refreshPlan,
-  shareJob, linkAsksFor, linkApproval, reportApproval, isLinkSignoff, signoffIsOld, canAskAgain, ASK_NAME, ASK_MEANS } from "./store.js";
+  shareJob, linkAsksFor, linkApproval, reportApproval, isLinkSignoff, signoffIsOld, canAskAgain, ASK_NAME, ASK_MEANS, allVisits, visitDone, localDay, addDays } from "./store.js";
 import * as editor from "./editor.js";
 import * as sending from "./send.js";
 import { h, add, icon, time, date, dayName, when, fullWhen, count, announce, statusChip, approvalWords, approvalLine, earlierWords } from "./dom.js";
@@ -615,6 +615,27 @@ function wordButton(r) {
   } }, icon("download"), label);
 }
 
+/// Today with nothing chosen (owner's review, 31 Dec): the office's next work instead of an empty pane. Real data only:
+/// visits in the next 7 days not yet done, and drafts waiting to be finished. Nothing to show: null (the usual words).
+function comingUp() {
+  if (!store.loaded) return null;
+  const today = localDay(), end = addDays(today, 6);
+  const visits = allVisits().filter((v) => !visitDone(v) && v.data.day >= today && v.data.day <= end).slice(0, 6);
+  const drafts = allReports().filter((r) => job(r.data.jobID) && !isSubmitted(r)).slice(0, 5);
+  if (!visits.length && !drafts.length) return null;
+  const box = h("div", { class: "page coming-up", id: "coming-up" }, h("h1", { text: "Coming up" }),
+    h("p", { class: "muted", text: "Choose something on the left to see it here, or pick up the next piece of work." }));
+  if (visits.length) add(box, h("section", { class: "block", "aria-labelledby": "cu-visits" }, h("h2", { id: "cu-visits", text: "Visits in the next 7 days" }),
+    h("div", { class: "items items-card" }, visits.map((v) => { const j = job(v.data.jobID);
+      return h("a", { class: "item", href: `#/today/job/${j.id}`, id: `cu-visit-${v.id}` }, h("span", { class: "item-title", text: j.data.name || "Untitled job" }),
+        h("span", { class: "item-sub", text: [dayLabelShort(v.data.day), v.data.time || "", personName(v.data.assigneeID) || v.data.assigneeName || ""].filter(Boolean).join(" · ") })); }))));
+  if (drafts.length) add(box, h("section", { class: "block", "aria-labelledby": "cu-drafts" }, h("h2", { id: "cu-drafts", text: "Drafts to finish" }),
+    h("div", { class: "items items-card" }, drafts.map((r) => h("a", { class: "item", href: `#/today/report/${r.id}`, id: `cu-draft-${r.id}` },
+      h("span", { class: "item-title", text: reportTitle(r) }), h("span", { class: "item-sub", text: `${job(r.data.jobID).data.name || "Untitled job"} · Last changed ${when(reportTime(r))}` }))))));
+  return box;
+}
+const dayLabelShort = (day) => { const d = new Date(day + "T12:00:00"); const t = localDay(); return day === t ? "Today" : day === addDays(t, 1) ? "Tomorrow" : d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }); };
+
 function backLink(route) {
   const names = { today: "Today", jobs: "Jobs", reports: "Reports" };
   return h("a", { class: "back", href: `#/${route.section}`, id: "back" }, icon("back"), `Back to ${names[route.section] || "the list"}`);
@@ -623,6 +644,7 @@ function gone(title, text, route) {
   return h("div", { class: "page" }, backLink(route), empty(title, text, "reports"));
 }
 export function nothingPicked(section) {
+  if (section === "today") { const next = comingUp(); if (next) return next; }
   const text = { today: "Choose a job or report on the left to see it here.", jobs: "Choose a job on the left to see its details, photos and reports here.", reports: "Choose a report on the left to read it here." }[section];
   return h("div", { class: "page" }, empty("Nothing selected", text || "", section === "jobs" ? "jobs" : "reports"));
 }
