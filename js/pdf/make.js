@@ -7,6 +7,7 @@ import { photoLedHeader } from "../config.js";
 import { store, team, report, job, photo, blocksOf, photosOf, signoffIsOld } from "../store.js";
 import { layout, PAGE, ASCENT } from "./layout.js";
 import { styleFor, coverFor, companyName, presetChoice } from "./look.js";
+import { parseEstimate } from "../estimate.js";
 
 const FONT_FILES = { regular: "Roboto-Regular.ttf", semibold: "Roboto-Medium.ttf", bold: "Roboto-Bold.ttf" };
 export const FONT_FAMILY = "Flyby Report";
@@ -144,7 +145,8 @@ export async function model(reportId, assets, choice = {}) {
   const d = r.data, j = job(d.jobID), teamId = store.teamId;
   const { look, logo } = await companyLook();
   const own = { style: choice.style !== undefined ? choice.style : d.style, cover: choice.cover !== undefined ? choice.cover : d.cover };
-  const blocks = blocksOf(reportId).map((b) => ({ kind: b.data.kind, text: b.data.text || "", items: Array.isArray(b.data.items) ? b.data.items : [], rec: b.data.kind === "photo" ? photo(b.data.photoID) : null }));
+  const blocks = blocksOf(reportId).map((b) => ({ kind: b.data.kind, text: b.data.text || "", items: Array.isArray(b.data.items) ? b.data.items : [], rec: b.data.kind === "photo" ? photo(b.data.photoID) : null,
+    estimate: b.data.kind === "estimate" ? parseEstimate(b.data) : null }));
   const cover = coverFor(own, look);
   const coverRec = cover.on && d.coverPhotoID ? photosOf(d.jobID).find((p) => p.id === d.coverPhotoID) || null : null;
 
@@ -163,7 +165,8 @@ export async function model(reportId, assets, choice = {}) {
     const taken = Number(p.data.takenAt) || p.updatedAt || 0;
     return { id: p.id, key: a ? name : null, w: a ? a.w : 0, h: a ? a.h : 0, tags: Array.isArray(p.data.tags) ? p.data.tags : [], area: p.data.area || "", stamp: stampText(p, j), clientLine: stampText(p, j, true),
       // For the Step 2 presets (preset.js): the client line with the phones' pin rule, and what Insurance documentation spells out.
-      presetLine: stampText(p, j, true, true), takenText: taken ? `${dateShort(taken)}, ${clock(taken)}` : "",      // "Dec 24, 2026, 12:30 PM", as both phones spell it out video: !!p.data.videoFileName,
+      presetLine: stampText(p, j, true, true), takenText: taken ? `${dateShort(taken)}, ${clock(taken)}` : "",      // "Dec 24, 2026, 12:30 PM", as both phones spell it out
+      video: !!p.data.videoFileName,
       lat: num(p.data.latitude), lon: num(p.data.longitude), accuracy: num(p.data.accuracy), heading: num(p.data.heading),
       toJob: j && num(p.data.latitude) !== null && num(p.data.longitude) !== null && num(j.data.latitude) !== null && num(j.data.longitude) !== null
         ? meters(p.data.latitude, p.data.longitude, j.data.latitude, j.data.longitude) : null };
@@ -196,7 +199,10 @@ export async function model(reportId, assets, choice = {}) {
     // A Step 2 preset, when the report's own style is one (look.js presetChoice); null prints the classic looks as before.
     preset: presetChoice(own.style),
     jobPhotos: coverRec ? { [coverRec.id]: info(coverRec) } : {},
-    blocks: blocks.map((b) => ({ kind: b.kind, text: b.text, items: b.items, photo: b.rec ? info(b.rec) : null })),
+    blocks: blocks.map((b) => ({ kind: b.kind, text: b.text, items: b.items, photo: b.rec ? info(b.rec) : null, ...(b.estimate ? { estimate: b.estimate } : {}) })),
+    // Estimates print only while the company has them on (an admin's switch, as on the phones); off, the block is left out
+    // and nothing is deleted.
+    estimatesOn: !!(team() && team().estimates && team().estimates.on),
     photoLedHeader,      // an experiment, "today" unless asked for on localhost (see config.js)
     signoff, logo: logoPic ? { key: "company-logo.png", w: logoPic.w, h: logoPic.h } : null,
   };
@@ -246,8 +252,8 @@ export async function make(m, assets) {
     if (w === undefined) { w = font[weight].widthOfTextAtSize(s, 1000) / 1000; widths.set(k, w); }
     return w * size;
   };
-  // What the fonts can print: the Step 2 presets leave out letters Roboto has no shape for (emoji), instead of printing
-  // an empty box. (The three earlier looks print as they always have.)
+  // What the fonts can print: every look leaves out letters Roboto has no shape for (emoji) instead of printing an empty
+  // box. The Word copy keeps them (Word draws them).
   const faces = Object.values(font).map((f) => f && f.embedder && f.embedder.font).filter((f) => f && typeof f.hasGlyphForCodePoint === "function");
   measure.printable = (s) => {
     if (faces.length < 3) return s;

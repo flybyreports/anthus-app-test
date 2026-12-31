@@ -16,7 +16,7 @@ function hasContent(b) {
     case "title": case "meta": return true;
     case "bullets": return listItems(b).length > 0;
     case "photo": return !!b.photo;
-    case "estimate": return false;            // the office does not print estimates yet
+    case "estimate": return !!(b.estimate && b.estimate.items.length);      // printed only while the company has estimates on
     default: return !!String(b.text || "").trim();
   }
 }
@@ -357,6 +357,6 @@ export function presetBody(p, preset, chosenFullWidth, d) {
         chunked(rows, cols).forEach(gridRow);
       }
     }
-    // "other" (an estimate): the office does not print estimates yet.
+    else if (part.t === "other") d.other(part.block);      // an estimate, printed as in every look
   });
 }
