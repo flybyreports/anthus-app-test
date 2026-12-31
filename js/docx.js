@@ -427,6 +427,10 @@ export async function parts(m, assets) {
   const contact = m.footer && m.footer.details.length ? [String(m.footer.company || "").trim(), ...m.footer.details].filter(Boolean).join(" · ") : "";
   const SPACER = para("", { after: 0 });
   if (body.endsWith(SPACER)) body = body.slice(0, -SPACER.length);
+  // A document cannot end on a table: Word and Google Docs add a paragraph after it, which can spill onto a blank page.
+  // So a body that ends with a table (an estimate, a photo row) closes with the smallest paragraph there is: 1 pt type,
+  // no space before or after, an exact 1 pt line, not kept with anything.
+  if (body.endsWith("</w:tbl>")) body += '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/><w:rPr><w:sz w:val="2"/><w:szCs w:val="2"/></w:rPr></w:pPr></w:p>';
 
 
   // The company's name at the top of every page after the first, when there is one; the first page has its own.
