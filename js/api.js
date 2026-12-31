@@ -104,7 +104,7 @@ export const api = {
   handover: (team, to) => send("POST", `/teams/${team}/handover`, { to }),
   // Admins: the company's activity, newest first: { items, next } (`next` is the `before` for the following page).
   activity: (team, before) => send("GET", `/teams/${team}/activity?limit=50` + (before ? `&before=${before}` : "")),
-  // { editorsCanDelete } (admins). The reply is { settings }.
+  // { editorsCanDelete?, shareTechWithClients?, reportFooter?: { on?, phone?, email?, website? } } (admins). The reply is { settings }.
   setTeamSettings: (team, fields) => send("PATCH", `/teams/${team}/team-settings`, fields),
   hasFile: async (team, name) => {
     try { await send("HEAD", `/teams/${team}/files/${encodeURIComponent(name)}`, undefined, true); return true; }

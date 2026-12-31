@@ -19,7 +19,8 @@
 import { model, newAssets, jpeg } from "./pdf/make.js";
 import { STANDARD } from "./pdf/look.js";
 import { visible, listItems, plan, photoRefs, stampFor, evidenceFacts } from "./pdf/preset.js";
-import { printedTotals, hasOptional, totals, money, percent, discountLabel, qtyPrice, goodFor } from "./estimate.js";
+import { printedTotals, hasOptional, totals, money, percent, discountLabel, qtyPrice } from "./estimate.js";
+import { singleInSection } from "./pdf/layout.js";
 export { visible };
 
 const EMU = 914400;                           // Word's units per inch
@@ -30,6 +31,9 @@ export const PHOTO_MAX_PX = 2000;
 // Sizes in half-points, as Word counts them.
 const TITLE_SZ = 44, H1_SZ = 28, H2_SZ = 26, BODY_SZ = 22, CAPTION_SZ = 20, META_SZ = 19;
 const META_INK = "595959";                    // gray for metadata: 7:1 against white, clear in print
+// A section's only photo (owner's report review, 31 Dec 2026): the text width, no taller than 40% of the usable page
+// height (9.5 inches between the margins), shape kept, at the left; its caption under it.
+const SINGLE_W = TEXT_W / 1440, SINGLE_H = 3.8;      // never enlarged past 150 dots to the inch either
 export const NOTE = "Editable copy of the report created in Anthus.";
 
 const XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
@@ -60,6 +64,18 @@ function accentHex(colour) {
 
 // What a client copy shows (the phone's ClientBlocks: no empty headings, text or lists, no unanswered checklist lines, no
 // heading with nothing under it) is `visible` in pdf/preset.js, shared with the presets' PDF.
+
+// A paragraph of words that must stay on the page with the first photos after it: it follows a heading (or another such
+// paragraph) and the next thing after the run of paragraphs is photos (owner's report review, 31 Dec 2026: no heading or
+// caption left alone at the foot of a page). `parts`: [{ t: "heading" | "text" | "photos" | ... }].
+function keepsWithPhotos(parts, k) {
+  let a = k;
+  while (a > 0 && parts[a - 1].t === "text") a--;
+  if (a === 0 || parts[a - 1].t !== "heading") return false;
+  let b = k;
+  while (b + 1 < parts.length && parts[b + 1].t === "text") b++;
+  return !!parts[b + 1] && parts[b + 1].t === "photos";
+}
 
 // ---- Pieces of the document, as the phone writes them ----
 function runs(text, o = {}) {
@@ -145,7 +161,7 @@ function copySize(a) {
 
 // The estimate, like the PDF (Android's DocxExporter.estimate): one line per item ("what · qty × price — $amount"),
 // Subtotal, the discount and Tax lines when there are any, Total, "With all optional items" while the client has not
-// chosen, "Good for N days" and the terms. Left out while the company has estimates off.
+// chosen, "Good until <date>" and the terms. Left out while the company has estimates off.
 function estimateXml(m, b) {
   const e = b.estimate;
   if (!m.estimatesOn || !e || !e.items.length) return "";
@@ -160,7 +176,7 @@ function estimateXml(m, b) {
   if (t.hasTax) out += para(`Tax ${percent(e.taxBasisPoints || 0)} ` + money(t.tax), { size: CAPTION_SZ, color: META_INK, after: 40 });
   out += para("Total " + money(t.total), { bold: true, size: H2_SZ, after: 60 });
   if (hasOptional(e) && e.chosen === null) out += para("With all optional items " + money(totals(e.items, e.taxBasisPoints, e.discount).total), { size: CAPTION_SZ, color: META_INK, after: 60 });
-  if (e.goodForDays !== null) out += para(goodFor(e.goodForDays), { style: "Metadata", after: 60 });
+  if (e.goodUntil) out += para(e.goodUntil, { style: "Metadata", after: 60 });
   if (e.terms && e.terms.trim()) out += para("Terms", { bold: true, size: META_SZ, color: META_INK, keepNext: true, after: 20 }) + para(e.terms.trim(), { style: "Metadata" });
   return out;
 }
@@ -174,23 +190,25 @@ async function presetBody(m, assets, blocks, nextPic, addMedia) {
   // the photo's own dots allow at 150 to the inch.
   const boxW = fullWidth ? 7.0 : 3.35, boxH = fullWidth ? 5.5 : 3.35;
   const sized = (size, w0, h0) => { const ratio = size.h / Math.max(size.w, 1); let w = Math.min(w0, size.w / 150); if (w * ratio > h0) w = h0 / ratio; return w; };
-  const photoXml = async (c, w0, h0) => {
+  // `whole`: the box's width whatever the photo's own dots (a section's only photo spans the text width).
+  const photoXml = async (c, w0, h0, whole = false) => {
     const a = c.photo.key ? assets.map.get(c.photo.key) : null;
     if (!a) return null;
     const size = copySize(a);
     const bytes = await jpeg(assets, c.photo.key, PHOTO_MAX_PX, 0.85);
     const n = nextPic();
     const [rel, ratio] = addMedia(bytes, false, size.w, size.h);
-    return picture(rel, n, sized(size, w0, h0), ratio);
+    return picture(rel, n, whole ? Math.min(w0, h0 / ratio, size.w / 150) : sized(size, w0, h0), ratio);
   };
   const table = (widths, cells, border = false) => `<w:tbl><w:tblPr><w:tblW w:w="${widths.reduce((x, y) => x + y, 0)}" w:type="dxa"/><w:tblLayout w:type="fixed"/>` +
     (border ? '<w:tblBorders><w:bottom w:val="single" w:sz="4" w:color="D9D9D9"/></w:tblBorders>' : "") +
     "</w:tblPr><w:tblGrid>" + widths.map((w) => `<w:gridCol w:w="${w}"/>`).join("") + "</w:tblGrid><w:tr><w:trPr><w:cantSplit/></w:trPr>" +
     widths.map((w, k) => `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/></w:tcPr>${cells[k] || "<w:p/>"}</w:tc>`).join("") + "</w:tr></w:tbl>";
   let out = "";
+  p.parts.forEach((part, k) => { part.keep = part.t === "text" && keepsWithPhotos(p.parts, k); });
   for (const part of p.parts) {
     if (part.t === "heading") out += para(part.text, { style: "Heading1" });
-    else if (part.t === "text") out += para(part.text);
+    else if (part.t === "text") out += para(part.text, { keepNext: part.keep });
     else if (part.t === "bullets") { for (const item of listItems(part.block)) out += para(item, { style: "ListBullet", bullet: true }); }
     else if (part.t === "glance") {
       out += para("Findings at a glance", { style: "Heading1" });
@@ -203,28 +221,29 @@ async function presetBody(m, assets, blocks, nextPic, addMedia) {
       for (const c of part.cells) {
         // Evidence N, then the photo with its caption and capture details beside it (or under it, full width).
         const facts = evidenceFacts(c.photo, m.job), cap = String(c.block.text || "").trim();
-        const pictureXml = await photoXml(c, fullWidth ? 7.0 : 4.2, fullWidth ? 5.9 : 4.15);
+        const single = part.single && !fullWidth;      // a section's only photo: across the page, as full width
+        const pictureXml = single ? await photoXml(c, SINGLE_W, SINGLE_H, true) : await photoXml(c, fullWidth ? 7.0 : 4.2, fullWidth ? 5.9 : 4.15);
         if (!pictureXml) continue;
         out += para(`Evidence ${c.number}`, { style: "Heading2", before: 240 });
         const details = (cap ? para(cap, { after: 100 }) : "") +
           facts.map(([k, v]) => para(k, { style: "Metadata", after: 0, keepNext: true }) + para(v, { size: CAPTION_SZ, after: 80 })).join("");
-        if (fullWidth) out += pictureXml + details;
+        if (fullWidth || single) out += pictureXml + details;
         else {
           const left = Math.trunc(TEXT_W * 0.62);
           out += table([left, TEXT_W - left], [pictureXml.replace("<w:keepNext/>", ""), details], true);
         }
       }
     } else if (part.t === "photos") {
-      const cells = [];
+      const cells = [], single = part.single && !fullWidth;
       for (const c of part.cells) {
-        const pictureXml = await photoXml(c, boxW, boxH);
+        const pictureXml = single ? await photoXml(c, SINGLE_W, SINGLE_H, true) : await photoXml(c, boxW, boxH);
         if (!pictureXml) continue;
         const cap = String(c.block.text || "").trim();
         cells.push((c.label != null ? para(c.label, { bold: true, size: CAPTION_SZ, color: "404040", keepNext: true, after: 40 }) : "") + pictureXml +
           para(`Photo ${c.number}` + (cap ? ` · ${cap}` : ""), { style: "Caption" }) + para(stampFor(c), { style: "Metadata" }));
       }
       // Two equal cells to a row, the last photo alone at the same width on the left; one column when full width.
-      if (fullWidth) out += cells.join("");
+      if (fullWidth || single) out += cells.join("");
       else for (let k = 0; k < cells.length; k += cols) out += table(Array(cols).fill(cell), cells.slice(k, k + cols));
     } else if (part.t === "other") out += estimateXml(m, part.block);
   }
@@ -261,11 +280,11 @@ export async function parts(m, assets) {
   if (company.trim() && (!preset || !hasLogo)) body += para(company, { bold: true, color: accent, size: META_SZ, caps: true, after: 60 });
   body += para(split ? printedTitle.slice(jobName.length + 3) : printedTitle, { style: "Title" });
   if (split) body += para(jobName, { style: "Subtitle" });
-  const facts = [["Address", (m.job && m.job.address) || ""], ["Date", m.dateLong], ["Prepared by", m.preparedBy || ""], ["Client", (m.job && m.job.contactName) || ""]]
+  const facts = [["Address", (m.job && m.job.address) || ""], ["Date", m.dateLong], ["Visit date", m.visitDate ? m.visitDate.long : ""], ["Prepared by", m.preparedBy || ""], ["Client", (m.job && m.job.contactName) || ""]]
     .filter((f) => String(f[1]).trim());
   if (preset) {
     // The job's details as stacked labels in a plain two-column table that wraps, as on the PDF.
-    const details = ["Address", "Date", "Client", "Prepared by"].map((k) => facts.find((f) => f[0] === k)).filter(Boolean);
+    const details = ["Address", "Date", "Visit date", "Client", "Prepared by"].map((k) => facts.find((f) => f[0] === k)).filter(Boolean);
     if (details.length) {
       const cell = TEXT_W / 2;
       body += `<w:tbl><w:tblPr><w:tblW w:w="${TEXT_W}" w:type="dxa"/><w:tblLayout w:type="fixed"/>` +
@@ -293,10 +312,11 @@ export async function parts(m, assets) {
   const numbers = new Map();
   { let n = 0; for (const b of blocks) if (b.kind === "photo") numbers.set(b, ++n); }
   const rest = preset ? [] : blocks.filter((b) => b.kind !== "title" && b.kind !== "meta");
+  const restParts = rest.map((b) => ({ t: b.kind === "paragraph" ? "text" : b.kind === "photo" ? "photos" : b.kind }));
   for (let i = 0; i < rest.length; i++) {
     const b = rest[i], t = String(b.text || "").trim();
     if (b.kind === "heading") { if (t) body += para(t, { style: "Heading1" }); }
-    else if (b.kind === "paragraph") { if (t) body += para(t); }
+    else if (b.kind === "paragraph") { if (t) body += para(t, { keepNext: keepsWithPhotos(restParts, i) }); }
     else if (b.kind === "estimate") body += estimateXml(m, b);
     // Unanswered checklist lines are left out, as on the PDF.
     else if (b.kind === "bullets") { for (const item of listItems(b)) body += para(item, { style: "ListBullet", bullet: true }); }
@@ -312,10 +332,13 @@ export async function parts(m, assets) {
         const bytes = await jpeg(assets, p.key, PHOTO_MAX_PX, 0.85);
         pic += 1;
         const [rel, ratio] = addMedia(bytes, false, size.w, size.h);
-        const wide = run.length === 1 ? 5.0 : 3.25;
-        const w = wide * ratio > 4.2 ? 4.2 / ratio : wide;           // tall photos are kept to a sensible height
+        // A section's only photo spans the text width, no taller than 40% of the page; otherwise one photo is 5 inches.
+        const single = run.length === 1 && singleInSection(rest, i);
+        const wide = single ? SINGLE_W : run.length === 1 ? 5.0 : 3.25, most = single ? SINGLE_H : 4.2;
+        let w = wide * ratio > most ? most / ratio : wide;           // tall photos are kept to a sensible height
+        if (single) w = Math.min(w, size.w / 150);                    // never enlarged past 150 dots to the inch
         const cap = String(pb.text || "").trim();
-        cells.push(picture(rel, pic, w, ratio) + para(`Photo ${numbers.get(pb) || 0}` + (cap ? ` · ${cap}` : ""), { style: "Caption" }) + para(p.clientLine || p.stamp, { style: "Metadata" }));
+        cells.push(picture(rel, pic, w, ratio) + para(`Photo ${numbers.get(pb) || 0}` + (cap ? ` · ${cap}` : ""), { style: "Caption" }) + para(p.clientLine ?? p.stamp, { style: "Metadata" }));
       }
       if (cells.length === 1) body += cells[0];
       else for (let k = 0; k < cells.length; k += 2) {
@@ -336,6 +359,16 @@ export async function parts(m, assets) {
     body += para("Sign-off", { style: "Heading1" });
     // An approval on the report link has no signature, so the copy does not point to one.
     body += para(so.link ? `Approved by ${so.name} on the report link, ${so.when}.` : `Approved by ${so.who || so.name} on ${so.when}. The signature is on the PDF.`, { size: CAPTION_SZ });
+  }
+
+  // The optional report footer (owner's report review, 31 Dec 2026): the company's contact details that are set, at the
+  // end. No QR code in the Word copy.
+  if (m.footer && m.footer.details.length) {
+    // (A thin rule above the first line: pBdr sits before spacing in the paragraph's properties, as Word expects.)
+    m.footer.details.forEach((x, k) => {
+      const p = para(x, { style: "Metadata", before: k === 0 ? 360 : 0, after: k === m.footer.details.length - 1 ? 0 : 20, keepNext: k < m.footer.details.length - 1 });
+      body += k === 0 ? p.replace("<w:spacing", '<w:pBdr><w:top w:val="single" w:sz="4" w:space="6" w:color="D9D9D9"/></w:pBdr><w:spacing') : p;
+    });
   }
 
   // The company's name at the top of every page after the first, when there is one; the first page has its own.

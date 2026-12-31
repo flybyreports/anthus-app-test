@@ -14,7 +14,7 @@ import { jobPayments, todayPayments, paymentSettings, dropPayments } from "./pay
 import { openNewReport } from "./newreport.js";
 import { googleButtons } from "./gdocs.js";
 import { attachments, deliveredBanner, loadDeliveries, latestDelivery, stateChip } from "./attach.js";
-import { teamTabs, peopleBlock, deleteSetting, activityPage, freshTeam, dropTeam } from "./team.js";
+import { teamTabs, peopleBlock, deleteSetting, footerSetting, activityPage, freshTeam, dropTeam } from "./team.js";
 export { visitsPage } from "./visits.js";
 export { paymentsPage } from "./payments.js";
 
@@ -190,9 +190,12 @@ export function teamPage(route) {
   // "Team settings": who may delete work (when the service knows the setting). Then one "Reports" section: the sign-off
   // setting (when the service knows it) and the company name printed on reports.
   const deleting = deleteSetting(t, route);
+  // "Contact details on reports" (the report footer): the optional contact details (and QR code to the client link) on a report's last page.
+  const footer = footerSetting(t, route);
   const controls = signoffSetting(t, route), name = reportName(t, route, !!controls);
   return add(box, peopleBlock(t, route),
     deleting && h("section", { class: "block", id: "team-permissions", "aria-labelledby": "team-permissions-h" }, h("h2", { id: "team-permissions-h", text: "Team settings" }), deleting),
+    footer && h("section", { class: "block", id: "team-footer", "aria-labelledby": "team-footer-h" }, h("h2", { id: "team-footer-h", text: "Contact details on reports" }), footer),
     (controls || name) && add(h("section", { class: "block", id: "team-settings", "aria-labelledby": "team-settings-h" }, h("h2", { id: "team-settings-h", text: "Reports" })), controls, name),
     paymentSettings(route, () => route.sync()));      // team admins only, and only when the service has payments
 }

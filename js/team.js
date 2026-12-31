@@ -377,6 +377,64 @@ export function deleteSetting(t, route) {
     del.problem && h("p", { class: "note note-warn team-note", role: "alert", id: "delete-problem" }, icon("warn"), del.problem));
 }
 
+// ---------------------------------------------------------------- "Contact details on reports" (the report footer)
+// The optional footer on a report's last page (owner's report review, 31 Dec 2026; the team setting `reportFooter`, off
+// by default): the company's contact details that are set and, when the job has a client link, a QR code to it labeled
+// "View your job online" (the PDF only; the Word copy gets the contact details). A team admin turns it on and fills in
+// the details here; everyone else sees whether it is on. The phones offer the same setting.
+const FOOTER_NAME = "Show contact details on reports", FOOTER_MEANS = "The end of each report shows your contact details below, and a QR code to the client link when the job has one and there is room. Details left blank are left out.";
+const FOOTER_FIELDS = [["phone", "Phone", "tel", 40, "tel"], ["email", "Email", "email", 120, "email"], ["website", "Website", "url", 200, "url"]];
+const foot = { saving: false, problem: "", team: "", draft: null };
+export const knowsFooter = (t = team()) => !!t && !!t.teamSettings && !!t.teamSettings.reportFooter && typeof t.teamSettings.reportFooter.on === "boolean";
+export function footerSetting(t, route) {
+  if (!knowsFooter(t)) return null;
+  if (foot.team !== t.id) Object.assign(foot, { team: t.id, saving: false, problem: "", draft: null });
+  const f = t.teamSettings.reportFooter;
+  const words = (...more) => h("span", { class: "switch-words" }, h("span", { class: "switch-name", id: "footer-name", text: FOOTER_NAME }), h("span", { class: "style-note", id: "footer-means", text: FOOTER_MEANS }), ...more);
+  if (!isAdmin(t)) {
+    const shown = FOOTER_FIELDS.map(([k]) => String(f[k] || "").trim()).filter(Boolean).join(" · ");
+    return h("div", { class: "switch switch-fixed", id: "footer-fixed" }, words(f.on && shown ? h("span", { id: "footer-details", text: shown }) : null, h("span", { class: "style-note", text: "Set by your team admin." })),
+      h("span", { class: f.on ? "chip chip-ok" : "chip chip-draft", id: "footer-state" }, f.on && icon("check"), f.on ? "On" : "Off"));
+  }
+  const draft = foot.draft || (foot.draft = { phone: f.phone || "", email: f.email || "", website: f.website || "" });
+  const save = async (fields, focusId, said) => {
+    const teamId = t.id;
+    foot.saving = true; foot.problem = "";
+    route.redraw(focusId);
+    try {
+      const got = await api.setTeamSettings(teamId, { reportFooter: fields });
+      const now = got && got.settings && got.settings.reportFooter;
+      if (!now || typeof now.on !== "boolean") throw new Error("");
+      const mine = store.teams.find((x) => x.id === teamId);
+      if (mine) mine.teamSettings = { ...(mine.teamSettings || {}), ...got.settings };
+      foot.draft = { phone: now.phone || "", email: now.email || "", website: now.website || "" };
+      const text = said(now);
+      notice(text); announce(text);
+    } catch (e) {
+      foot.saving = false;
+      if (e && e.kind === "signedout") return route.problem(e);
+      foot.problem = `${e && e.kind === "offline" ? OFFLINE : e && (e.kind === "forbidden" || e.code === "bad_report_footer") ? e.message : "Couldn't save that. Try again in a minute."} Nothing was changed.`;
+      announce(foot.problem);
+    }
+    foot.saving = false;
+    if (store.teamId === teamId) route.redraw(focusId);
+  };
+  const input = h("input", { type: "checkbox", role: "switch", id: "footer-switch", checked: f.on, disabled: foot.saving, "aria-describedby": "footer-means",
+    onchange: (ev) => save({ on: ev.target.checked }, "footer-switch", (now) => (now.on ? "Reports now end with your contact details." : "Reports no longer show your contact details.")) });
+  const fields = FOOTER_FIELDS.map(([k, label, type, most, ac]) => h("div", { class: "search footer-field" }, h("label", { for: `footer-${k}`, text: label }),
+    h("input", { class: "field", id: `footer-${k}`, type, maxlength: String(most), autocomplete: ac, value: draft[k], disabled: foot.saving, spellcheck: "false",
+      oninput: (ev) => { draft[k] = ev.target.value; } })));
+  const form = h("form", { class: "footer-form", id: "footer-form", novalidate: true, onsubmit: (ev) => {
+    ev.preventDefault();
+    const fieldsNow = Object.fromEntries(FOOTER_FIELDS.map(([k]) => [k, String(draft[k] || "").trim()]));
+    save(fieldsNow, "footer-save", () => "Contact details on reports saved.");
+  } }, ...fields, h("div", { class: "actions" }, h("button", { class: "btn btn-filled", type: "submit", id: "footer-save", disabled: foot.saving }, foot.saving ? "Saving…" : "Save contact details")));
+  return add(document.createDocumentFragment(),
+    h("label", { class: "switch", for: "footer-switch" }, words(), input, h("span", { class: "switch-track", "aria-hidden": "true" })),
+    form,
+    foot.problem && h("p", { class: "note note-warn team-note", role: "alert", id: "footer-problem" }, icon("warn"), foot.problem));
+}
+
 // ---------------------------------------------------------------- Activity
 // Newest first, a page of 50 at a time, grouped by day. Asked for again each time the tab is opened (and at most once a
 // minute while it stays open); "Show more" goes further back.
