@@ -19,6 +19,7 @@
 import { model, newAssets, jpeg } from "./pdf/make.js";
 import { STANDARD } from "./pdf/look.js";
 import { visible, listItems, plan, photoRefs, stampFor, evidenceFacts } from "./pdf/preset.js";
+import { printedTotals, hasOptional, totals, money, percent, discountLabel, qtyPrice, goodFor } from "./estimate.js";
 export { visible };
 
 const EMU = 914400;                           // Word's units per inch
@@ -142,6 +143,28 @@ function copySize(a) {
   return { w: Math.max(1, Math.round(a.w * scale)), h: Math.max(1, Math.round(a.h * scale)) };
 }
 
+// The estimate, like the PDF (Android's DocxExporter.estimate): one line per item ("what · qty × price — $amount"),
+// Subtotal, the discount and Tax lines when there are any, Total, "With all optional items" while the client has not
+// chosen, "Good for N days" and the terms. Left out while the company has estimates off.
+function estimateXml(m, b) {
+  const e = b.estimate;
+  if (!m.estimatesOn || !e || !e.items.length) return "";
+  const t = printedTotals(e);
+  let out = para("Estimate", { style: "Heading2" });
+  e.items.forEach((it, n) => {
+    const sub = qtyPrice(it);
+    out += para(it.what + (sub ? ` · ${sub}` : "") + (it.optional ? " (optional)" : "") + (t.amounts[n] !== null ? " — " + money(t.amounts[n]) : ""), { after: 60 });
+  });
+  if (t.hasTax || t.hasDiscount) out += para("Subtotal " + money(t.subtotal), { size: CAPTION_SZ, color: META_INK, before: 80, after: 40 });
+  if (t.hasDiscount) out += para(discountLabel(e.discount) + " -" + money(t.discount), { size: CAPTION_SZ, color: META_INK, after: 40 });
+  if (t.hasTax) out += para(`Tax ${percent(e.taxBasisPoints || 0)} ` + money(t.tax), { size: CAPTION_SZ, color: META_INK, after: 40 });
+  out += para("Total " + money(t.total), { bold: true, size: H2_SZ, after: 60 });
+  if (hasOptional(e) && e.chosen === null) out += para("With all optional items " + money(totals(e.items, e.taxBasisPoints, e.discount).total), { size: CAPTION_SZ, color: META_INK, after: 60 });
+  if (e.goodForDays !== null) out += para(goodFor(e.goodForDays), { style: "Metadata", after: 60 });
+  if (e.terms && e.terms.trim()) out += para("Terms", { bold: true, size: META_SZ, color: META_INK, keepNext: true, after: 20 }) + para(e.terms.trim(), { style: "Metadata" });
+  return out;
+}
+
 // The body of a Step 2 preset, from the same plan as the PDF (pdf/preset.js; Android's DocxExporter presetBody).
 // `nextPic` numbers each picture; `addMedia` stores its bytes. Returns the body's XML.
 async function presetBody(m, assets, blocks, nextPic, addMedia) {
@@ -203,8 +226,7 @@ async function presetBody(m, assets, blocks, nextPic, addMedia) {
       // Two equal cells to a row, the last photo alone at the same width on the left; one column when full width.
       if (fullWidth) out += cells.join("");
       else for (let k = 0; k < cells.length; k += cols) out += table(Array(cols).fill(cell), cells.slice(k, k + cols));
-    }
-    // "other" (an estimate): the office does not print estimates yet.
+    } else if (part.t === "other") out += estimateXml(m, part.block);
   }
   return out;
 }
@@ -275,6 +297,7 @@ export async function parts(m, assets) {
     const b = rest[i], t = String(b.text || "").trim();
     if (b.kind === "heading") { if (t) body += para(t, { style: "Heading1" }); }
     else if (b.kind === "paragraph") { if (t) body += para(t); }
+    else if (b.kind === "estimate") body += estimateXml(m, b);
     // Unanswered checklist lines are left out, as on the PDF.
     else if (b.kind === "bullets") { for (const item of listItems(b)) body += para(item, { style: "ListBullet", bullet: true }); }
     else if (b.kind === "photo") {
