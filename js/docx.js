@@ -4,7 +4,8 @@
 // (pdf/preset.js); otherwise the classic copy, whatever the classic look. No look has a cover page in Word, as on the
 // phones. Edit in Google Docs (gdocs.js) uploads this same file. A real document: named styles
 // in Arial, real bulleted lists, photos as inline pictures with their captions, two across in plain tables whose rows
-// never split, a header with the company's name and a footer with the report's name and the page number.
+// never split, a header with the company's name and a footer with the report's name and the page number
+// (and, with the report footer on, the company's contact line under them).
 // It is an editable copy, so the sign-off signature is left out (the sign-off sentence stays).
 //
 // What goes in comes from the same model as the office's PDF (pdf/make.js: blocks, photos, company look, the line
@@ -87,21 +88,6 @@ function centerSingle(pictureXml) {
   return { picture: pictureXml.replace("</w:pPr>", '<w:jc w:val="center"/></w:pPr>'), o: { align: "center", inset } };
 }
 
-// The document so far with its last paragraph (in a table, the last one of its last row) set to keep with the next.
-function keepLastWithNext(xml) {
-  const at = Math.max(xml.lastIndexOf("<w:p>"), xml.lastIndexOf("<w:p "));
-  if (at < 0) return xml;
-  const end = xml.indexOf("</w:p>", at);
-  const p = xml.slice(at, end);
-  if (p.includes("<w:keepNext/>")) return xml;
-  let q;
-  if (p.includes("<w:pPr>")) {
-    const style = /^<w:p[^>]*><w:pPr>(<w:pStyle [^>]*\/>)?/.exec(p);
-    q = style ? p.slice(0, style[0].length) + "<w:keepNext/>" + p.slice(style[0].length) : p;
-  } else q = p.replace(/^<w:p([^>]*)>/, "<w:p$1><w:pPr><w:keepNext/></w:pPr>");
-  return xml.slice(0, at) + q + xml.slice(end);
-}
-
 // ---- Pieces of the document, as the phone writes them ----
 function runs(text, o = {}) {
   return String(text).split("\n").map((line, i) => {
@@ -169,10 +155,12 @@ const numbering = (accent, twoLevels = false) => XML + `<w:numbering ${NS_W}>` +
     `<w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:color w:val="${META_INK}"/></w:rPr></w:lvl>` : "") +
   "</w:abstractNum>" +
   '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>';
-// Footer: the report's name on the left, "Page N" on the right (an automatic page number).
-const footer = (name) => XML + `<w:ftr ${NS_W} ${NS_R}><w:p><w:pPr><w:pStyle w:val="Footer"/></w:pPr>${runs(name)}<w:r><w:tab/></w:r>` +
+// Footer: the report's name on the left, "Page N" on the right (an automatic page number); under it, with the report
+// footer on, the company's contact line, smaller and muted.
+const footer = (name, contact = "") => XML + `<w:ftr ${NS_W} ${NS_R}><w:p><w:pPr><w:pStyle w:val="Footer"/></w:pPr>${runs(name)}<w:r><w:tab/></w:r>` +
   '<w:r><w:t xml:space="preserve">Page </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>' +
-  '<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:ftr>';
+  '<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>' +
+  (contact ? `<w:p><w:pPr><w:pStyle w:val="Footer"/><w:spacing w:before="40" w:after="0"/></w:pPr>${runs(contact, { size: META_SZ - 2, color: META_INK })}</w:p>` : "") + "</w:ftr>";
 // Header: the company's name on pages after the first (the first has its own heading); empty for the first page's.
 const header = (text) => XML + `<w:hdr ${NS_W} ${NS_R}><w:p><w:pPr><w:pStyle w:val="Header"/></w:pPr>` + (text ? runs(text, { caps: true }) : "") + "</w:p></w:hdr>";
 
@@ -432,21 +420,14 @@ export async function parts(m, assets) {
     body += para(so.link ? `Approved by ${so.name} on the report link, ${so.when}.` : `Approved by ${so.who || so.name} on ${so.when}. The signature is on the PDF.`, { size: CAPTION_SZ });
   }
 
-  // The optional report footer (owner's report review, 31 Dec 2026): the company's contact details that are set, at the
-  // end. No QR code in the Word copy.
-  if (m.footer && m.footer.details.length) {
-    // The line never goes alone onto a page of its own: the last paragraph before it keeps with the next, so Word and
-    // Google Docs move the line with the last block (an estimate's rows already keep with each other).
-    body = keepLastWithNext(body);
-    // (A thin rule above the first line: pBdr sits before spacing in the paragraph's properties, as Word expects.)
-    // Always one compact line, "Company · phone · email · website" (owner, 31 Dec 2026): the Word copy never has a QR code,
-    // so it prints as the PDF does without a client link.
-    const lines = [[String(m.footer.company || "").trim(), ...m.footer.details].filter(Boolean).join(" · ")];
-    lines.forEach((x, k) => {
-      const p = para(x, { style: "Metadata", before: k === 0 ? 360 : 0, after: k === lines.length - 1 ? 0 : 20, keepNext: k < lines.length - 1 });
-      body += k === 0 ? p.replace("<w:spacing", '<w:pBdr><w:top w:val="single" w:sz="4" w:space="6" w:color="D9D9D9"/></w:pBdr><w:spacing') : p;
-    });
-  }
+  // The optional report footer (owner, 31 Dec 2026): the company's contact details that are set, one compact line,
+  // "Company · phone · email · website", in the document's own page footer under the report's name and page number,
+  // on every page. Word and Google Docs lay page footers out themselves, so the line can never sit alone on a page.
+  // No QR code in the Word copy. The empty paragraph an estimate ends with is not needed at the very end.
+  const contact = m.footer && m.footer.details.length ? [String(m.footer.company || "").trim(), ...m.footer.details].filter(Boolean).join(" · ") : "";
+  const SPACER = para("", { after: 0 });
+  if (body.endsWith(SPACER)) body = body.slice(0, -SPACER.length);
+
 
   // The company's name at the top of every page after the first, when there is one; the first page has its own.
   const hasHeader = !!company.trim();
@@ -480,7 +461,7 @@ export async function parts(m, assets) {
     `<dc:title>${esc(printedTitle)}</dc:title>${hasHeader ? `<dc:creator>${esc(company)}</dc:creator>` : ""}</cp:coreProperties>`;
 
   const files = [["[Content_Types].xml", types], ["_rels/.rels", rels], ["docProps/core.xml", core], ["word/document.xml", document],
-    ["word/_rels/document.xml.rels", docRels], ["word/styles.xml", styles(accent)], ["word/numbering.xml", numbering(accent, !!preset)], ["word/footer1.xml", footer(printedTitle)]];
+    ["word/_rels/document.xml.rels", docRels], ["word/styles.xml", styles(accent)], ["word/numbering.xml", numbering(accent, !!preset)], ["word/footer1.xml", footer(printedTitle, contact)]];
   if (hasHeader) files.push(["word/header1.xml", header(company.trim())], ["word/header2.xml", header("")]);
   for (const [name, bytes] of media) files.push([`word/media/${name}`, bytes]);
   return { files, title: printedTitle };
