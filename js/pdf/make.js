@@ -68,17 +68,20 @@ function meters(lat1, lon1, lat2, lon2) {
   return 6371000 * 2 * Math.asin(Math.sqrt(a));
 }
 // "Rear slope · Nov 15, 2026 at 9:41 AM · On site ✓ · 37.80440° N, 122.27120° W": the line under a photo.
-function stampText(p, j) {
+// `client`: the line the phones print under a photo in a client copy since 30 Dec 2026 (SitePhoto.clientPhotoLine on
+// both phones): a photo with no place recorded says nothing about it, and the coordinates are plain decimals
+// ("37.80440, -122.27120"). The Word copy (docx.js) prints that line, as the phones' Word copies do.
+function stampText(p, j, client = false) {
   const d = p.data, parts = [];
   const lat = num(d.latitude), lon = num(d.longitude), jlat = j ? num(j.data.latitude) : null, jlon = j ? num(j.data.longitude) : null;
   if (d.area) parts.push(d.area); else if (num(d.heading) !== null) parts.push(facing(d.heading));
   const taken = Number(d.takenAt) || p.updatedAt || 0;
   if (taken) parts.push(`${dateShort(taken)} at ${clock(taken)}`);
-  if (lat === null || lon === null) parts.push("Location not recorded");
+  if (lat === null || lon === null) { if (!client) parts.push("Location not recorded"); }
   else if (jlat !== null && jlon !== null && meters(lat, lon, jlat, jlon) < 200) parts.push("On site ✓");
   let s = parts.join(" · ");
   if (d.videoFileName) s = "Video still · " + s;
-  if (lat !== null && lon !== null) s += " · " + coordinateText(lat, lon);
+  if (lat !== null && lon !== null) s += " · " + (client ? `${lat.toFixed(5)}, ${lon.toFixed(5)}` : coordinateText(lat, lon));
   return s;
 }
 const displayName = (p) => p.data.annotatedFileName || p.data.fileName || "";
@@ -104,8 +107,8 @@ async function inTurns(list, work, at = 4) {
   let i = 0;
   await Promise.all(Array.from({ length: Math.min(at, list.length) }, async () => { while (i < list.length) await work(list[i++]); }));
 }
-// The photo made smaller (never larger) and saved as JPEG, as the phone does before it goes in the PDF.
-async function jpeg(assets, key, pixels, quality) {
+// The photo made smaller (never larger) and saved as JPEG, as the phone does before it goes in the PDF (and in the Word copy, docx.js).
+export async function jpeg(assets, key, pixels, quality) {
   const id = `${key}|${pixels}|${quality}`;
   if (assets.jpegs.has(id)) return assets.jpegs.get(id);
   const a = assets.map.get(key);
@@ -147,7 +150,7 @@ export async function model(reportId, assets, choice = {}) {
 
   const info = (p) => {
     const name = displayName(p), a = name ? assets.map.get(name) : null;
-    return { id: p.id, key: a ? name : null, w: a ? a.w : 0, h: a ? a.h : 0, tags: Array.isArray(p.data.tags) ? p.data.tags : [], area: p.data.area || "", stamp: stampText(p, j) };
+    return { id: p.id, key: a ? name : null, w: a ? a.w : 0, h: a ? a.h : 0, tags: Array.isArray(p.data.tags) ? p.data.tags : [], area: p.data.area || "", stamp: stampText(p, j), clientLine: stampText(p, j, true) };
   };
   const missing = blocks.filter((b) => b.kind === "photo" && !(b.rec && assets.map.get(displayName(b.rec)))).length;
   // "Prepared by": the name on the report's details line when it has one; otherwise the person making this PDF (the phone's rule).
