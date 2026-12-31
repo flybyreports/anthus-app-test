@@ -19,7 +19,7 @@
 import { model, newAssets, jpeg } from "./pdf/make.js";
 import { STANDARD } from "./pdf/look.js";
 import { visible, listItems, plan, photoRefs, stampFor, evidenceFacts } from "./pdf/preset.js";
-import { printedTotals, hasOptional, totals, money, percent, discountLabel, qtyPrice } from "./estimate.js";
+import { printedTotals, hasOptional, totals, money, percent, discountLabel, itemSub } from "./estimate.js";
 import { singleInSection } from "./pdf/layout.js";
 export { visible };
 
@@ -77,6 +77,16 @@ function keepsWithPhotos(parts, k) {
   return !!parts[b + 1] && parts[b + 1].t === "photos";
 }
 
+// A section's only photo narrower than the text width (its height capped) is centered, its caption and capture line
+// centered under it at the photo's width, at least 160 pt (owner's follow-up, 31 Dec 2026). `pictureXml` is the picture's
+// paragraph; returns { picture, o } where `o` are the paragraph options for the lines under it ({} when it spans the width).
+function centerSingle(pictureXml) {
+  const cx = Number((/<wp:extent cx="(\d+)"/.exec(pictureXml) || [])[1] || 0), w = Math.round(cx / EMU * 1440);
+  if (!cx || w >= TEXT_W - 10) return { picture: pictureXml, o: {} };
+  const inset = Math.max(0, Math.trunc((TEXT_W - Math.max(w, 160 * 20)) / 2));
+  return { picture: pictureXml.replace("</w:pPr>", '<w:jc w:val="center"/></w:pPr>'), o: { align: "center", inset } };
+}
+
 // ---- Pieces of the document, as the phone writes them ----
 function runs(text, o = {}) {
   return String(text).split("\n").map((line, i) => {
@@ -92,7 +102,8 @@ function para(text, o = {}) {
   const ppr = (o.style ? `<w:pStyle w:val="${o.style}"/>` : "") + (o.keepNext ? "<w:keepNext/>" : "") +
     // The list is named on the paragraph as well as in its style, which every editor reads.
     (o.bullet ? `<w:numPr><w:ilvl w:val="${level}"/><w:numId w:val="1"/></w:numPr>` : "") + spacing +
-    (o.bullet && level > 0 ? `<w:ind w:left="${360 * (level + 1)}" w:hanging="360"/>` : "");
+    (o.bullet && level > 0 ? `<w:ind w:left="${360 * (level + 1)}" w:hanging="360"/>` : "") +
+    (o.inset ? `<w:ind w:left="${o.inset}" w:right="${o.inset}"/>` : "") + (o.align ? `<w:jc w:val="${o.align}"/>` : "");
   return `<w:p>${ppr ? `<w:pPr>${ppr}</w:pPr>` : ""}${o.runs != null ? o.runs : runs(text, o)}</w:p>`;
 }
 // A picture placed in the text (inline, never floating), `inches` wide, kept with the caption under it.
@@ -159,25 +170,53 @@ function copySize(a) {
   return { w: Math.max(1, Math.round(a.w * scale)), h: Math.max(1, Math.round(a.h * scale)) };
 }
 
-// The estimate, like the PDF (Android's DocxExporter.estimate): one line per item ("what · qty × price — $amount"),
-// Subtotal, the discount and Tax lines when there are any, Total, "With all optional items" while the client has not
-// chosen, "Good until <date>" and the terms. Left out while the company has estimates off.
+// The estimate, like the PDF (layout.js estimate; Android's DocxExporter.estimate): a plain two-column table the full text
+// width, each item with its quantity × unit price (and "Optional") in a smaller muted line under it and its amount on the
+// right, a thin rule under each item and no vertical lines; then Subtotal, the discount and Tax rows when there are any,
+// the bold Total, "With all optional items" while the client has not chosen; "Good until <date>" and the terms under the
+// table. Simple table markup (no nested tables, nothing floating), so it stays editable and comes through Google Docs.
+// Left out while the company has estimates off.
+const AMOUNT_W = 2040;                         // the amount column: 90 pt and the 12 pt gap, as on the PDF
 function estimateXml(m, b) {
   const e = b.estimate;
   if (!m.estimatesOn || !e || !e.items.length) return "";
   const t = printedTotals(e);
-  let out = para("Estimate", { style: "Heading2" });
-  e.items.forEach((it, n) => {
-    const sub = qtyPrice(it);
-    out += para(it.what + (sub ? ` · ${sub}` : "") + (it.optional ? " (optional)" : "") + (t.amounts[n] !== null ? " — " + money(t.amounts[n]) : ""), { after: 60 });
-  });
-  if (t.hasTax || t.hasDiscount) out += para("Subtotal " + money(t.subtotal), { size: CAPTION_SZ, color: META_INK, before: 80, after: 40 });
-  if (t.hasDiscount) out += para(discountLabel(e.discount) + " -" + money(t.discount), { size: CAPTION_SZ, color: META_INK, after: 40 });
-  if (t.hasTax) out += para(`Tax ${percent(e.taxBasisPoints || 0)} ` + money(t.tax), { size: CAPTION_SZ, color: META_INK, after: 40 });
-  out += para("Total " + money(t.total), { bold: true, size: H2_SZ, after: 60 });
-  if (hasOptional(e) && e.chosen === null) out += para("With all optional items " + money(totals(e.items, e.taxBasisPoints, e.discount).total), { size: CAPTION_SZ, color: META_INK, after: 60 });
-  if (e.goodUntil) out += para(e.goodUntil, { style: "Metadata", after: 60 });
-  if (e.terms && e.terms.trim()) out += para("Terms", { bold: true, size: META_SZ, color: META_INK, keepNext: true, after: 20 }) + para(e.terms.trim(), { style: "Metadata" });
+  const itemW = TEXT_W - AMOUNT_W;
+  const RULE = '<w:bottom w:val="single" w:sz="4" w:space="0" w:color="D9D9D9"/>';
+  // One row: the words on the left (`sub` under them), the amount on the right. Rows never split across a page.
+  const row = (left, right, o = {}) => {
+    // Every row keeps with the next, so Word and Google Docs keep the estimate together when it fits a page and never
+    // leave the total alone (the PDF's rule; a longer one breaks where it must).
+    const run = { bold: o.bold, size: o.size, color: o.color, keepNext: true };
+    const space = o.rule ? { before: 60, after: 60 } : { before: 30, after: 30 };
+    const cell = (w, inner) => `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/>${o.rule ? `<w:tcBorders>${RULE}</w:tcBorders>` : ""}</w:tcPr>${inner}</w:tc>`;
+    const leftXml = o.sub ? para(left, { ...run, before: space.before, after: 0 }) + para(o.sub, { size: META_SZ - 1, color: META_INK, before: 0, after: space.after, keepNext: true })
+      : para(left, { ...run, ...space });
+    return "<w:tr><w:trPr><w:cantSplit/></w:trPr>" + cell(itemW, leftXml) + cell(AMOUNT_W, para(right, { ...run, ...space, align: "right" })) + "</w:tr>";
+  };
+  // A long estimate (more than 15 items, about where the PDF's runs past a page) starts with a column header row,
+  // "Item" and "Amount" in the muted label style, marked to repeat at the top of each page the table runs on to.
+  let rows = e.items.length > 15 ? '<w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>' +
+    `<w:tc><w:tcPr><w:tcW w:w="${itemW}" w:type="dxa"/><w:tcBorders>${RULE}</w:tcBorders></w:tcPr>${para("Item", { style: "Metadata", before: 0, after: 40, keepNext: true })}</w:tc>` +
+    `<w:tc><w:tcPr><w:tcW w:w="${AMOUNT_W}" w:type="dxa"/><w:tcBorders>${RULE}</w:tcBorders></w:tcPr>${para("Amount", { style: "Metadata", before: 0, after: 40, keepNext: true, align: "right" })}</w:tc></w:tr>` : "";
+  e.items.forEach((it, n) => { rows += row(it.what, t.amounts[n] !== null ? money(t.amounts[n]) : "", { sub: itemSub(e, it), rule: true }); });
+  const small = { size: CAPTION_SZ, color: META_INK };
+  if (t.hasTax || t.hasDiscount) rows += row("Subtotal", money(t.subtotal), small);
+  if (t.hasDiscount) rows += row(discountLabel(e.discount), "-" + money(t.discount), small);
+  if (t.hasTax) rows += row(`Tax ${percent(e.taxBasisPoints || 0)}`, money(t.tax), small);
+  rows += row("Total", money(t.total), { bold: true, size: H2_SZ });
+  if (hasOptional(e) && e.chosen === null) rows += row("With all optional items", money(totals(e.items, e.taxBasisPoints, e.discount).total), small);
+  const none = (side) => `<w:${side} w:val="nil"/>`;
+  let out = para("Estimate", { style: "Heading2", keepNext: true }) +
+    `<w:tbl><w:tblPr><w:tblW w:w="${TEXT_W}" w:type="dxa"/><w:tblLayout w:type="fixed"/>` +
+    `<w:tblBorders>${["top", "left", "bottom", "right", "insideH", "insideV"].map(none).join("")}</w:tblBorders>` +
+    '<w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>' +
+    '<w:tblLook w:val="0000" w:firstRow="0" w:lastRow="0" w:firstColumn="0" w:lastColumn="0" w:noHBand="1" w:noVBand="1"/></w:tblPr>' +
+    `<w:tblGrid><w:gridCol w:w="${itemW}"/><w:gridCol w:w="${AMOUNT_W}"/></w:tblGrid>${rows}</w:tbl>`;
+  if (e.goodUntil) out += para(e.goodUntil, { style: "Metadata", before: 80, after: 60 });
+  if (e.terms && e.terms.trim()) out += para("Terms", { bold: true, size: META_SZ, color: META_INK, keepNext: true, before: e.goodUntil ? 0 : 80, after: 20 }) + para(e.terms.trim(), { style: "Metadata" });
+  // A paragraph after the table, so whatever comes next never joins it (Word and Docs merge tables that touch).
+  if (!e.goodUntil && !(e.terms && e.terms.trim())) out += para("", { after: 0 });
   return out;
 }
 
@@ -214,21 +253,36 @@ async function presetBody(m, assets, blocks, nextPic, addMedia) {
       out += para("Findings at a glance", { style: "Heading1" });
       for (const e of part.entries) {
         const refs = photoRefs(e.photoNumbers);
-        out += para("", { style: "ListBullet", bullet: true, keepNext: e.items.length > 0, runs: runs(e.heading, { bold: true }) + (refs ? runs(`  ·  ${refs}`, { color: META_INK }) : "") });
+        out += para("", { style: "ListBullet", bullet: true, keepNext: e.items.length > 0, runs: runs(e.heading, { bold: true }) + (refs ? runs(`  ·  ${refs}`, { color: META_INK }) : "") + (e.finding ? runs(`  —  ${e.finding}`) : "") });
         for (const item of e.items) out += para(item, { style: "ListBullet", bullet: true, level: 1 });
       }
     } else if (part.t === "photos" && preset === "insurance") {
       for (const c of part.cells) {
-        // Evidence N, then the photo with its caption and capture details beside it (or under it, full width).
+        // Evidence N, then the photo with its caption and capture details beside it (or under it, full width). One item
+        // never splits across a page: the heading keeps with the next, every paragraph inside keeps with the next but the
+        // item's last, and table rows never split, so Word and Google Docs move the whole item to the next page.
         const facts = evidenceFacts(c.photo, m.job), cap = String(c.block.text || "").trim();
         const single = part.single && !fullWidth;      // a section's only photo: across the page, as full width
         const pictureXml = single ? await photoXml(c, SINGLE_W, SINGLE_H, true) : await photoXml(c, fullWidth ? 7.0 : 4.2, fullWidth ? 5.9 : 4.15);
         if (!pictureXml) continue;
-        out += para(`Evidence ${c.number}`, { style: "Heading2", before: 240 });
-        const details = (cap ? para(cap, { after: 100 }) : "") +
-          facts.map(([k, v]) => para(k, { style: "Metadata", after: 0, keepNext: true }) + para(v, { size: CAPTION_SZ, after: 80 })).join("");
-        if (fullWidth || single) out += pictureXml + details;
-        else {
+        out += para(`Evidence ${c.number}`, { style: "Heading2", before: 240, keepNext: true });
+        const fact = ([k, v], last) => para(k, { style: "Metadata", after: 0, keepNext: true }) + para(v, { size: CAPTION_SZ, after: 80, keepNext: !last });
+        if (fullWidth || single) {
+          // The photo across the page, the caption, then the details three across in a plain table, as on the PDF.
+          const ctr = single ? centerSingle(pictureXml) : { picture: pictureXml, o: {} };
+          out += ctr.picture + (cap ? para(cap, { after: 100, keepNext: true, ...ctr.o }) : "");
+          const colW = Math.trunc(TEXT_W / 3), widths = [colW, colW, TEXT_W - 2 * colW];
+          const rows = [];
+          for (let k = 0; k < facts.length; k += 3) rows.push(facts.slice(k, k + 3));
+          out += `<w:tbl><w:tblPr><w:tblW w:w="${TEXT_W}" w:type="dxa"/><w:tblLayout w:type="fixed"/>` +
+            '<w:tblBorders><w:bottom w:val="single" w:sz="4" w:color="D9D9D9"/></w:tblBorders>' +
+            '<w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="144" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>' +
+            widths.map((w) => `<w:gridCol w:w="${w}"/>`).join("") + "</w:tblGrid>" +
+            rows.map((r, ri) => "<w:tr><w:trPr><w:cantSplit/></w:trPr>" + widths.map((w, k) =>
+              `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/></w:tcPr>${r[k] ? fact(r[k], ri === rows.length - 1) : "<w:p/>"}</w:tc>`).join("") + "</w:tr>").join("") +
+            "</w:tbl>";
+        } else {
+          const details = (cap ? para(cap, { after: 100, keepNext: true }) : "") + facts.map((f, k) => fact(f, k === facts.length - 1)).join("");
           const left = Math.trunc(TEXT_W * 0.62);
           out += table([left, TEXT_W - left], [pictureXml.replace("<w:keepNext/>", ""), details], true);
         }
@@ -239,8 +293,9 @@ async function presetBody(m, assets, blocks, nextPic, addMedia) {
         const pictureXml = single ? await photoXml(c, SINGLE_W, SINGLE_H, true) : await photoXml(c, boxW, boxH);
         if (!pictureXml) continue;
         const cap = String(c.block.text || "").trim();
-        cells.push((c.label != null ? para(c.label, { bold: true, size: CAPTION_SZ, color: "404040", keepNext: true, after: 40 }) : "") + pictureXml +
-          para(`Photo ${c.number}` + (cap ? ` · ${cap}` : ""), { style: "Caption" }) + para(stampFor(c), { style: "Metadata" }));
+        const ctr = single ? centerSingle(pictureXml) : { picture: pictureXml, o: {} };
+        cells.push((c.label != null ? para(c.label, { bold: true, size: CAPTION_SZ, color: "404040", keepNext: true, after: 40 }) : "") + ctr.picture +
+          para(`Photo ${c.number}` + (cap ? ` · ${cap}` : ""), { style: "Caption", ...ctr.o }) + para(stampFor(c), { style: "Metadata", ...ctr.o }));
       }
       // Two equal cells to a row, the last photo alone at the same width on the left; one column when full width.
       if (fullWidth || single) out += cells.join("");
@@ -254,7 +309,7 @@ async function presetBody(m, assets, blocks, nextPic, addMedia) {
 export async function parts(m, assets) {
   const accent = accentHex(m.colour);
   const company = String(m.company || "");
-  const blocks = visible(m.blocks);
+  const blocks = visible(m.blocks, { estimatesOn: m.estimatesOn });
   const titleBlock = blocks.find((b) => b.kind === "title");
   const printedTitle = String((titleBlock && titleBlock.text) || "").trim() || String(m.reportTitle || "").trim() || "Report";
   const media = [];      // [name in the document, bytes]
@@ -338,7 +393,8 @@ export async function parts(m, assets) {
         let w = wide * ratio > most ? most / ratio : wide;           // tall photos are kept to a sensible height
         if (single) w = Math.min(w, size.w / 150);                    // never enlarged past 150 dots to the inch
         const cap = String(pb.text || "").trim();
-        cells.push(picture(rel, pic, w, ratio) + para(`Photo ${numbers.get(pb) || 0}` + (cap ? ` · ${cap}` : ""), { style: "Caption" }) + para(p.clientLine ?? p.stamp, { style: "Metadata" }));
+        const ctr = single ? centerSingle(picture(rel, pic, w, ratio)) : { picture: picture(rel, pic, w, ratio), o: {} };
+        cells.push(ctr.picture + para(`Photo ${numbers.get(pb) || 0}` + (cap ? ` · ${cap}` : ""), { style: "Caption", ...ctr.o }) + para(p.clientLine ?? p.stamp, { style: "Metadata", ...ctr.o }));
       }
       if (cells.length === 1) body += cells[0];
       else for (let k = 0; k < cells.length; k += 2) {
@@ -365,8 +421,11 @@ export async function parts(m, assets) {
   // end. No QR code in the Word copy.
   if (m.footer && m.footer.details.length) {
     // (A thin rule above the first line: pBdr sits before spacing in the paragraph's properties, as Word expects.)
-    m.footer.details.forEach((x, k) => {
-      const p = para(x, { style: "Metadata", before: k === 0 ? 360 : 0, after: k === m.footer.details.length - 1 ? 0 : 20, keepNext: k < m.footer.details.length - 1 });
+    // Always one compact line, "Company · phone · email · website" (owner, 31 Dec 2026): the Word copy never has a QR code,
+    // so it prints as the PDF does without a client link.
+    const lines = [[String(m.footer.company || "").trim(), ...m.footer.details].filter(Boolean).join(" · ")];
+    lines.forEach((x, k) => {
+      const p = para(x, { style: "Metadata", before: k === 0 ? 360 : 0, after: k === lines.length - 1 ? 0 : 20, keepNext: k < lines.length - 1 });
       body += k === 0 ? p.replace("<w:spacing", '<w:pBdr><w:top w:val="single" w:sz="4" w:space="6" w:color="D9D9D9"/></w:pBdr><w:spacing') : p;
     });
   }
