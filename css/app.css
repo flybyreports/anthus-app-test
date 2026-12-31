@@ -135,15 +135,26 @@ select.field { background: var(--surface); }
 /* ---- Sign-in and whole-page messages ---- */
 .entry { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 32px 16px; background: var(--surface-c); }
 .entry-card { width: 100%; max-width: 440px; padding: 32px; background: var(--card); border: 1px solid var(--card-line); border-radius: 28px; box-shadow: var(--card-shadow); }
-.entry-card h1 { margin: 8px 0; }
+.entry-card h1 { margin: 0 0 8px; }
 .entry-card form { margin-top: 8px; }
 .entry-card .btn-wide { margin-top: 16px; }
-.brand { display: flex; align-items: center; gap: 8px; color: var(--on-surface); font: var(--title-medium); letter-spacing: var(--ls-title-medium); }
+/* The field and the button under it are the same height, 56px (owner's brief, 31 Dec): the field's padding gives up the
+   1px of each border so the whole box lands on 56, and the button takes the field's height */
+.entry-card .field { padding-top: 15px; padding-bottom: 15px; }
+.entry-card .field-code { padding-top: 11px; padding-bottom: 11px; }
+.entry-card .btn-filled.btn-wide { min-height: 56px; border-radius: 28px; }
+@media (prefers-color-scheme: dark) { .entry { background: var(--surface); } }      /* the card (#1F1F1F) stands off the page */
+/* The Anthus Office brand above the card, centered, 24px before it; "Office" quieter than the logo */
+.brand { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin-bottom: 24px; color: var(--on-surface); font: var(--body-large); letter-spacing: var(--ls-body-large); }
 .brand .logo-word { height: 24px; }
 .brand-office { color: var(--on-variant); }
-.entry-foot { margin-top: 24px; font: var(--body-medium); letter-spacing: var(--ls-body-medium); color: var(--on-variant); }
+.entry-foot { margin-top: 24px; text-align: center; font: var(--body-medium); letter-spacing: var(--ls-body-medium); color: var(--on-variant); }
+.entry-foot a { display: inline-block; padding: 12px 0; margin: -12px 0; overflow-wrap: anywhere; }      /* 48px to tap */
+/* Waiting on the service: the button keeps its color and says what it is doing, with a spinner in its text color */
+.btn.is-busy:disabled { opacity: 1; cursor: progress; }
+.btn-filled.is-busy .spinner { border-color: color-mix(in srgb, var(--on-primary) 38%, transparent); border-top-color: var(--on-primary); }
 /* Sign-up and sign-in details */
-.brand .chip-test { margin-left: auto; min-height: 24px; padding: 0 8px; border-color: var(--warn); color: var(--warn); background: var(--warn-bg); font: var(--label-medium); letter-spacing: var(--ls-label-medium); }
+.brand .chip-test { min-height: 24px; padding: 0 8px; border-color: var(--warn); color: var(--warn); background: var(--warn-bg); font: var(--label-medium); letter-spacing: var(--ls-label-medium); }
 .field-hint { font: var(--body-small); letter-spacing: var(--ls-body-small); color: var(--on-variant); }
 .field-hint:empty { display: none; }
 .entry-card form > .field-hint { margin-top: 12px; }
@@ -152,6 +163,7 @@ select.field { background: var(--surface); }
 .code-tools .btn { margin-left: -12px; }
 .entry-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 8px; margin-top: 8px; }
 .btn-quiet { color: var(--on-variant); }
+.entry-links #resend:disabled { opacity: 1; color: var(--on-variant); }      /* the countdown is read, so it keeps AA contrast */
 .entry-switch { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--outline-v); text-align: center; font: var(--body-medium); letter-spacing: var(--ls-body-medium); color: var(--on-variant); }
 .entry-switch a { font: var(--label-large); letter-spacing: var(--ls-label-large); display: inline-block; padding: 12px 4px; margin: -12px 0; }
 .entry-card strong { overflow-wrap: anywhere; }
@@ -174,8 +186,9 @@ select.field { background: var(--surface); }
 .store-name { font: var(--title-medium); letter-spacing: var(--ls-title-medium); }
 .store-sub { font: var(--body-small); letter-spacing: var(--ls-body-small); color: var(--on-variant); }
 @media (max-width: 480px) {
-  .entry { justify-content: flex-start; padding: 16px 0 24px; background: var(--card); }
-  .entry-card { padding: 24px 16px; border: 0; border-radius: 0; box-shadow: none; }
+  .entry { justify-content: flex-start; padding: 24px 0; background: var(--card); }
+  .entry-card { padding: 0 16px; border: 0; border-radius: 0; box-shadow: none; }
+  .entry-foot { padding: 0 16px; }
 }
 
 /* ---- The frame: Material navigation rail (80px), list, detail ---- */
