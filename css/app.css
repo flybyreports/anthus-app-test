@@ -731,3 +731,30 @@ a.share-row { text-decoration: none; }
 .delivered h2 { display: flex; align-items: center; gap: 8px; }
 /* "Test" under the logo on the test copy, after sign-in too. */
 .rail-test { align-self: center; margin: 4px 0 8px; min-height: 24px; padding: 0 8px; }
+/* "Client not notified" on a visit (owner's follow-up, 1 Jan 2027, item 4): the error container, in both themes, with
+   Share link, Copy link and Mark as told. 48 px targets. Once marked: who and when, plainly, never like an email. */
+.visit-notice { flex-basis: 100%; display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 4px 12px; padding: 12px 16px; border-radius: var(--radius); background: var(--error-c); color: var(--on-error-c); }
+.visit-notice-icon { width: 20px; height: 20px; margin-top: 2px; color: var(--on-error-c); }
+.visit-notice-words { display: grid; gap: 4px; min-width: 0; }
+.visit-notice-words p, .visit-notice-title { margin: 0; overflow-wrap: anywhere; }
+.visit-notice-title { font: var(--title-small); letter-spacing: var(--ls-title-small); }
+.visit-notice-line { font: var(--body-medium); letter-spacing: var(--ls-body-medium); }
+.visit-notice-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.visit-notice .btn { min-height: 48px; max-width: 100%; }
+.visit-notice .btn-text { color: var(--on-error-c); }
+.visit-notice .btn-outline { color: var(--on-error-c); border-color: var(--on-error-c); }
+.visit-told { flex-basis: 100%; display: flex; gap: 8px; align-items: center; margin: 0; color: var(--on-variant); font: var(--body-medium); letter-spacing: var(--ls-body-medium); overflow-wrap: anywhere; }
+.visit-told .icon { width: 18px; height: 18px; flex: none; }
+/* The cancel dialog says who will be told before anything is done (item 3). */
+.cancel-ask-to { display: flex; gap: 8px; align-items: flex-start; margin: 0; font: var(--body-medium); letter-spacing: var(--ls-body-medium); color: var(--on-surface); overflow-wrap: anywhere; }
+.cancel-ask-to .icon { width: 20px; height: 20px; flex: none; }
+.cancel-ask-none { color: var(--error); }
+/* Dialogs at 200% zoom and 320 px (item 6): the width there is with 16 px margins, scrolling when taller than the window,
+   long names wrap, and the buttons stack (confirming one on top) when they don't fit side by side. */
+.ask { overflow-wrap: anywhere; }
+.ask .btn { min-height: 48px; }
+@media (max-width: 360px) {
+  .ask { width: calc(100vw - 32px); padding: 24px 16px; }
+  .ask .actions { flex-direction: column-reverse; align-items: stretch; }
+  .ask .actions .btn { width: 100%; justify-content: center; }
+}
