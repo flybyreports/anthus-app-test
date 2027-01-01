@@ -365,8 +365,35 @@ select.field { background: var(--surface); }
 .visits-switch { max-width: 360px; margin: 0 0 16px; }
 .visit-person { margin: 16px 0 8px; }
 .visit-people > .visit-person:first-child { margin-top: 0; }
-.visit-time { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.visit-time .field { flex: 1 1 160px; width: auto; }
+/* Arrival (Phase 4): Exact time, Morning, Afternoon or Any time, as filter chips that wrap (a radio group underneath) */
+.arrival-chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 0; }
+.arrival-chip { position: relative; display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 16px; border: 1px solid var(--outline); border-radius: 8px; background: none; color: var(--on-variant); font: var(--label-large); letter-spacing: var(--ls-label-large); cursor: pointer; }
+.arrival-chip::after { content: ""; position: absolute; inset: -4px 0; }      /* a 40 px tall target with the 8 px gap between rows */
+.arrival-chip input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
+.arrival-chip .arrival-check { display: none; width: 18px; height: 18px; }
+.arrival-chip:hover { background: color-mix(in srgb, var(--on-surface) 8%, transparent); }
+.arrival-chip:has(input:checked) { padding-left: 8px; border-color: transparent; background: var(--selected); color: var(--on-selected); }
+.arrival-chip:has(input:checked) .arrival-check { display: inline-block; }
+.arrival-chip:has(input:focus-visible) { outline: 3px solid var(--primary); outline-offset: 2px; }
+.arrival-hours { margin: 4px 0 0; }
+.choices .arrival-time { margin-top: 12px; }
+.sheet-body .choices.arrival { gap: 4px; }
+/* A visit the client canceled: muted, the name struck through */
+.visit-canceled { background: var(--surface-low); color: var(--on-variant); }
+.visit-struck { text-decoration: line-through; color: var(--on-variant); }
+.visit-canceled-line { display: flex; align-items: center; gap: 4px; }
+.visit-canceled-line .icon { width: 16px; height: 16px; flex: none; }
+/* A client's request to move a visit: a tinted card under it */
+.visit-list:has(.menu) { overflow: visible; }      /* the request's More menu may reach past the list */
+.visit-request { flex-basis: 100%; display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 4px 12px; padding: 12px 16px; border-radius: var(--radius); background: var(--primary-c); color: var(--on-primary-c); }
+.visit-request-icon { width: 20px; height: 20px; margin-top: 2px; color: var(--on-primary-c); }
+.visit-request-words { display: grid; gap: 4px; min-width: 0; }
+.visit-request-words p { margin: 0; overflow-wrap: anywhere; }
+.visit-request-line { font: var(--body-medium); letter-spacing: var(--ls-body-medium); color: var(--on-primary-c); }
+.visit-request .btn-text { color: var(--on-primary-c); }
+.visit-request .icon-btn { color: var(--on-primary-c); }
+.visit-request-actions { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 4px; }
+.visit-request-more { position: relative; margin-left: auto; }
 .choices { display: grid; gap: 4px; min-width: 0; margin: 0; padding: 0; border: 0; }
 .choices legend { padding: 0; margin-bottom: 4px; }
 .choices .segs { margin-top: 0; }
