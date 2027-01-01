@@ -106,6 +106,11 @@ export const api = {
   activity: (team, before) => send("GET", `/teams/${team}/activity?limit=50` + (before ? `&before=${before}` : "")),
   // { editorsCanDelete?, shareTechWithClients?, reportFooter?: { on?, phone?, email?, website? } } (admins). The reply is { settings }.
   setTeamSettings: (team, fields) => send("PATCH", `/teams/${team}/team-settings`, fields),
+  // Clients' reschedule requests (the service's appointments.js): { requests: [...] } newest first, any member.
+  appointmentRequests: (team, job) => send("GET", `/teams/${team}/appointment-requests` + (job ? `?job=${encodeURIComponent(job)}` : "")),
+  // Answers one (not viewers): { action: "accept" | "propose" | "decline", day?, window?, time?, note? }. Accept moves the
+  // visit on the service (it arrives with the next pull); the client is emailed either way.
+  answerRequest: (team, id, body) => send("POST", `/teams/${team}/appointment-requests/${encodeURIComponent(id)}`, body),
   hasFile: async (team, name) => {
     try { await send("HEAD", `/teams/${team}/files/${encodeURIComponent(name)}`, undefined, true); return true; }
     catch (e) { if (e.kind === "missing") return false; throw e; }

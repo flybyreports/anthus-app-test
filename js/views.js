@@ -9,12 +9,12 @@ import * as editor from "./editor.js";
 import * as sending from "./send.js";
 import { h, add, icon, time, date, dayName, when, fullWhen, count, announce, statusChip, approvalWords, approvalLine, earlierWords } from "./dom.js";
 import { photoFrame, openPhoto, download, notice, photoAlt } from "./photos.js";
-import { jobVisits, todayLine, dropVisits, assignVisit } from "./visits.js";
+import { jobVisits, todayLine, dropVisits, assignVisit, arrivalShort } from "./visits.js";
 import { jobPayments, todayPayments, paymentSettings, dropPayments } from "./payments.js";
 import { openNewReport } from "./newreport.js";
 import { googleButtons } from "./gdocs.js";
 import { attachments, deliveredBanner, loadDeliveries, latestDelivery, stateChip } from "./attach.js";
-import { teamTabs, peopleBlock, deleteSetting, footerSetting, activityPage, freshTeam, dropTeam } from "./team.js";
+import { teamTabs, peopleBlock, deleteSetting, shareTechSetting, footerSetting, activityPage, freshTeam, dropTeam } from "./team.js";
 export { visitsPage } from "./visits.js";
 export { paymentsPage } from "./payments.js";
 
@@ -187,14 +187,14 @@ export function teamPage(route) {
     h("p", { class: "muted", text: admin ? "Everyone who can see this company's jobs, photos and reports. Invite people, change what they can do, and remove people who have left."
       : "Everyone who can see this company's jobs, photos and reports. A team admin manages who is on the team." })), teamTabs(route));
   if (admin && route.tab === "activity") return add(box, activityPage(route));
-  // "Team settings": who may delete work (when the service knows the setting). Then one "Reports" section: the sign-off
+  // "Team settings": who may delete work, and whether clients see the technician (when the service knows them). Then one "Reports" section: the sign-off
   // setting (when the service knows it) and the company name printed on reports.
-  const deleting = deleteSetting(t, route);
+  const deleting = deleteSetting(t, route), sharing = shareTechSetting(t, route);
   // "Contact details on reports" (the report footer): the optional contact details (and QR code to the client link) on a report's last page.
   const footer = footerSetting(t, route);
   const controls = signoffSetting(t, route), name = reportName(t, route, !!controls);
   return add(box, peopleBlock(t, route),
-    deleting && h("section", { class: "block", id: "team-permissions", "aria-labelledby": "team-permissions-h" }, h("h2", { id: "team-permissions-h", text: "Team settings" }), deleting),
+    (deleting || sharing) && h("section", { class: "block", id: "team-permissions", "aria-labelledby": "team-permissions-h" }, h("h2", { id: "team-permissions-h", text: "Team settings" }), deleting, sharing),
     footer && h("section", { class: "block", id: "team-footer", "aria-labelledby": "team-footer-h" }, h("h2", { id: "team-footer-h", text: "Contact details on reports" }), footer),
     (controls || name) && add(h("section", { class: "block", id: "team-settings", "aria-labelledby": "team-settings-h" }, h("h2", { id: "team-settings-h", text: "Reports" })), controls, name),
     paymentSettings(route, () => route.sync()));      // team admins only, and only when the service has payments
@@ -631,7 +631,7 @@ function comingUp() {
   if (!now.length && !ahead.length && !drafts.length) return null;
   const visitRow = (v) => { const j = job(v.data.jobID);
     return h("a", { class: "item", href: `#/today/job/${j.id}`, id: `cu-visit-${v.id}` }, h("span", { class: "item-title", text: j.data.name || "Untitled job" }),
-      h("span", { class: "item-sub", text: [dayLabelShort(v.data.day), v.data.time || "", personName(v.data.assigneeID) || v.data.assigneeName || ""].filter(Boolean).join(" · ") })); };
+      h("span", { class: "item-sub", text: [dayLabelShort(v.data.day), arrivalShort(v), personName(v.data.assigneeID) || v.data.assigneeName || ""].filter(Boolean).join(" · ") })); };
   const part = (id, title, rows) => rows.length && h("section", { class: "block", "aria-labelledby": id }, h("h2", { id, text: title }), h("div", { class: "items items-card" }, rows));
   return h("div", { class: "page coming-up", id: "coming-up" }, h("h1", { text: "Coming up" }),
     h("p", { class: "muted", text: "Open any of these to pick up the work, or choose something on the left." }),

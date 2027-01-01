@@ -377,6 +377,47 @@ export function deleteSetting(t, route) {
     del.problem && h("p", { class: "note note-warn team-note", role: "alert", id: "delete-problem" }, icon("warn"), del.problem));
 }
 
+// ---------------------------------------------------------------- "Share the technician's first name and photo with clients"
+// Phase 4 (31 Dec 2026; the team setting `shareTechWithClients`, off by default): what the client link's status card may
+// show about who is coming. A team admin turns it on; everyone else sees whether it is on. The photo is the person's
+// profile photo, set in the app on their phone (this page does not upload one).
+const TECH_NAME = "Share the technician's first name and photo with clients", TECH_MEANS = "Clients see who is coming on their job link: the first name and profile photo of the person assigned to the next visit.";
+const tech = { saving: false, problem: "", team: "" };
+export const knowsShareTech = (t = team()) => knowsTeamSettings(t) && typeof t.teamSettings.shareTechWithClients === "boolean";
+export function shareTechSetting(t, route) {
+  if (!knowsShareTech(t)) return null;
+  if (tech.team !== t.id) Object.assign(tech, { team: t.id, saving: false, problem: "" });
+  const on = t.teamSettings.shareTechWithClients;
+  const words = (...more) => h("span", { class: "switch-words" }, h("span", { class: "switch-name", id: "tech-name", text: TECH_NAME }), h("span", { class: "style-note", id: "tech-means", text: TECH_MEANS }), ...more);
+  if (!isAdmin(t)) {
+    return h("div", { class: "switch switch-fixed team-note", id: "tech-fixed" }, words(h("span", { class: "style-note", text: "Set by your team admin." })),
+      h("span", { class: on ? "chip chip-ok" : "chip chip-draft", id: "tech-state" }, on && icon("check"), on ? "On" : "Off"));
+  }
+  const input = h("input", { type: "checkbox", role: "switch", id: "tech-switch", checked: on, disabled: tech.saving, "aria-describedby": "tech-means", onchange: async (ev) => {
+    const want = ev.target.checked, teamId = t.id;
+    tech.saving = true; tech.problem = ""; ev.target.disabled = true;
+    try {
+      const got = await api.setTeamSettings(teamId, { shareTechWithClients: want });
+      const now = got && got.settings && got.settings.shareTechWithClients;
+      if (typeof now !== "boolean") throw new Error("");
+      const mine = store.teams.find((x) => x.id === teamId);
+      if (mine) mine.teamSettings = { ...(mine.teamSettings || {}), ...got.settings };
+      const said = now ? "Clients now see the technician's first name and photo." : "Clients no longer see the technician's name and photo.";
+      notice(said); announce(said);
+    } catch (e) {
+      tech.saving = false;
+      if (e && e.kind === "signedout") return route.problem(e);
+      tech.problem = `${e && e.kind === "offline" ? OFFLINE : e && e.kind === "forbidden" ? e.message : "Couldn't save that. Try again in a minute."} The setting was not changed.`;
+      announce(tech.problem);
+    }
+    tech.saving = false;
+    if (store.teamId === teamId) route.redraw("tech-switch");
+  } });
+  return add(document.createDocumentFragment(),
+    h("label", { class: "switch team-note", for: "tech-switch" }, words(), input, h("span", { class: "switch-track", "aria-hidden": "true" })),
+    tech.problem && h("p", { class: "note note-warn team-note", role: "alert", id: "tech-problem" }, icon("warn"), tech.problem));
+}
+
 // ---------------------------------------------------------------- "Contact details on reports" (the report footer)
 // The optional footer on a report's last page (owner's report review, 31 Dec 2026; the team setting `reportFooter`, off
 // by default): the company's contact details that are set and, when the job has a client link, a QR code to it labeled

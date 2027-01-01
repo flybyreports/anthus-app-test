@@ -236,6 +236,10 @@ export function recentActivity(days = 7) {
 //   createdAt     when (milliseconds)
 //   doneAt        when it was marked done (milliseconds), or null while it is still to do
 //   time          optional: "HH:mm" (24-hour), the job's own clock time. Missing, null or anything else = any time
+//   window        optional (Phase 4, 31 Dec 2026): "morning" (8 AM to noon) or "afternoon" (noon to 5 PM). Missing, null
+//                 or "any" = any time. A time always wins over a window (as the service and the client link read it).
+//   canceledAt    when the client canceled it on their link (milliseconds), with canceledBy ("client") and cancelReason.
+//                 Written by the service only; a canceled visit is never work to do.
 // Anything else a record carries is sent back untouched.
 export const NOTE_MAX = 300;
 // Built-in checklists are told apart by a stable id, never by the name shown (owner decision 6, 22 Dec 2026). Their
@@ -281,13 +285,21 @@ export const visitDone = (v) => v.data.doneAt !== null && v.data.doneAt !== unde
 export const visitReports = (v) => (Array.isArray(v.data.templates) ? v.data.templates : []).map((t) => String(t)).filter((t) => t.trim());
 // The visit's time of day as "HH:mm", or "" when it has none (missing, null, or not a time: all read as "any time").
 export const visitTime = (v) => (typeof v.data.time === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v.data.time) ? v.data.time : "");
-// By day; within a day, visits with a time first (earliest first), then the rest in the order they were assigned.
-const byTime = (a, b) => { const x = visitTime(a), y = visitTime(b); return x && y ? (x < y ? -1 : x > y ? 1 : 0) : x ? -1 : y ? 1 : 0; };
+// The visit's arrival window, "morning" or "afternoon", or "" (none, "any", or a time, which always wins).
+export const VISIT_WINDOWS = ["morning", "afternoon"];
+export const visitWindow = (v) => (!visitTime(v) && VISIT_WINDOWS.includes(v.data.window) ? v.data.window : "");
+// Canceled by the client on their link (the phones' isCanceled: canceledAt is set).
+export const visitCanceled = (v) => v.data.canceledAt !== null && v.data.canceledAt !== undefined && v.data.canceledAt !== "" && v.data.canceledAt !== false;
+// By day; within a day by arrival (a time by its clock, a morning as 08:00, an afternoon as 12:00, as the phones and the
+// service order them), then any time, each in the order they were assigned.
+const arrivalKey = (v) => visitTime(v) || (visitWindow(v) === "morning" ? "08:00" : visitWindow(v) === "afternoon" ? "12:00" : "99");
+const byTime = (a, b) => { const x = arrivalKey(a), y = arrivalKey(b); return x < y ? -1 : x > y ? 1 : 0; };
 const visitOrder = (a, b) => (String(a.data.day) < String(b.data.day) ? -1 : String(a.data.day) > String(b.data.day) ? 1 : byTime(a, b) || (Number(a.data.createdAt) || 0) - (Number(b.data.createdAt) || 0) || (a.id < b.id ? -1 : 1));
 export const visit = (id) => built().by.visit.get(id) || null;
 export const visitsOf = (jobId) => built().visitsOf.get(jobId) || [];
-// Every visit to a job that is here, by day, then by time, then in the order they were assigned (the apps' order).
-export const allVisits = () => [...built().by.visit.values()].filter((v) => built().by.job.has(v.data.jobID)).sort(visitOrder);
+// Every visit still on (not canceled by the client) to a job that is here, by day, then by arrival, then in the order
+// they were assigned (the apps' order). A job's own page lists its canceled visits too (visitsOf).
+export const allVisits = () => [...built().by.visit.values()].filter((v) => built().by.job.has(v.data.jobID) && !visitCanceled(v)).sort(visitOrder);
 // The people a visit can be given to: everyone on the team who can make reports.
 export const visitPeople = () => (team()?.members || []).filter((m) => m.role !== "viewer").map((m) => ({ id: m.id, name: m.name || m.email.split("@")[0] }));
 // Saves one visit (or removes it) through the same push the report editor uses. `base` is the change number this page
