@@ -4,7 +4,7 @@
 // The record is the Android app's (see store.js), so a visit made here is the same thing as one made on a phone.
 
 import { pull, store, team, canChange, personName, job, allJobs, visit, visitsOf, allVisits, visitDone, visitReports, visitTime, visitWindow, visitCanceled, visitPeople, saveVisit, canDeleteWork,
-  localDay, dayDate, addDays, VISIT_REPORTS, NOTE_MAX, reportLabel, sameReport } from "./store.js";
+  localDay, dayDate, addDays, VISIT_REPORTS, NOTE_MAX, reportLabel, sameReport, shareFor, loadShares } from "./store.js";
 import { api } from "./api.js";
 import { h, add, icon, date, count, announce } from "./dom.js";
 import { notice } from "./photos.js";
@@ -105,6 +105,33 @@ export function clashOf(visitId, personId, day, time) {
 const CLASH = (hit) => `${hit.name} already has a visit at ${hit.time} that day. Choose another time.`;
 const OVERLAP = (hit) => `Potential overlap: ${hit.name} has another visit at ${hit.time} that day.`;
 // The warning line of a form: shown while the time chosen is less than an hour from another visit of that person.
+// A potential overlap is asked about before anything is sent or saved (owner, 1 Jan 2027): a Material 3 basic dialog over
+// the form, headline and supporting text, two text buttons with the confirming one on the right ("Send anyway" or "Save
+// anyway"). Go back and Escape return to the form with everything as typed. Resolves true only to go ahead.
+export function confirmOverlap(hit, yes) {
+  return new Promise((done) => {
+    document.getElementById("overlap-ask")?.close();
+    let go = false;
+    const back = h("button", { class: "btn btn-text", type: "button", id: "overlap-ask-back" }, "Go back");
+    const ok = h("button", { class: "btn btn-text", type: "button", id: "overlap-ask-yes" }, yes);
+    const d = h("dialog", { class: "ask overlap-ask", id: "overlap-ask", role: "alertdialog", "aria-modal": "true", "aria-labelledby": "overlap-ask-t", "aria-describedby": "overlap-ask-m" },
+      h("h2", { id: "overlap-ask-t", text: "Potential overlap" }),
+      h("p", { id: "overlap-ask-m", text: `${hit.name} has another visit at ${hit.time} that day.` }),
+      h("div", { class: "actions" }, back, ok));
+    back.addEventListener("click", () => d.close());
+    ok.addEventListener("click", () => { go = true; d.close(); });
+    // (The modal dialog already makes the page behind it inert; Tab also goes round its two buttons only.)
+    d.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Tab") return;
+      const at = [back, ok].indexOf(document.activeElement);
+      if (ev.shiftKey ? at <= 0 : at === 1) { ev.preventDefault(); (ev.shiftKey ? ok : back).focus(); }
+    });
+    d.addEventListener("close", () => { d.remove(); done(go); });
+    document.body.appendChild(d);
+    d.showModal();
+    back.focus();
+  });
+}
 function overlapNote(id) {
   const el = h("p", { class: "note note-warn visit-overlap", id, role: "status", hidden: true });
   return { el, show(hit) { el.hidden = !(hit && hit.kind === "overlap"); el.textContent = ""; if (!el.hidden) add(el, icon("warn"), h("span", { text: OVERLAP(hit) })); } };
@@ -206,8 +233,11 @@ function row(v, route, onJob) {
   // (On a job's page, "Current visit: …" below says the arrival when there is a request or proposal, so it isn't said twice.)
   const current = requestFor(v) || proposalFor(v);
   const where = [onJob ? (current ? "" : arrivalShort(v)) : arrivalWord(v), !onJob && d.day !== localDay() && late ? dayLabel(d.day) : "", !onJob && j ? j.data.address : ""].filter(Boolean).join(" · ");
+  // Assigned to someone who has left the company (journeys review, B5): said on the row, with Reassign.
+  const gone = !done && !!d.assigneeID && !!team() && !(team().members || []).some((m) => m.id === d.assigneeID);
   const li = h("li", { class: "visit", id: `visit-${v.id}` },
     h("div", { class: "visit-main" },
+      gone && h("span", { class: "visit-gone", id: `visit-gone-${v.id}` }, icon("warn"), h("span", { text: "Assigned to someone no longer on the team" })),
       onJob ? h("span", { class: "item-title", id: title, text: `${who(d)} · ${dayLabel(d.day)}` })
         : h("a", { class: "item-title", id: title, href: `#/jobs/job/${d.jobID}`, text: jobName(j) }),
       where && h("span", { class: "item-sub", text: where }),
@@ -226,9 +256,58 @@ function row(v, route, onJob) {
   return add(li, h("div", { class: "visit-actions" },
     done ? h("button", { class: "btn btn-text", type: "button", id: `visit-undo-${v.id}`, disabled: busy, "aria-describedby": title, onclick: press({ doneAt: null }, "Marked not done.", `visit-done-${v.id}`) }, "Mark not done")
       : h("button", { class: "btn btn-outline", type: "button", id: `visit-done-${v.id}`, disabled: busy, "aria-describedby": title, onclick: press({ doneAt: Date.now() }, "Marked done.", `visit-undo-${v.id}`) }, icon("check"), "Mark done"),
+    gone && h("button", { class: "btn btn-outline", type: "button", id: `visit-reassign-${v.id}`, disabled: busy, "aria-describedby": `visit-gone-${v.id}`, onclick: () => { if (!answering(v)) openForm({ visitId: v.id, route, opener: `visit-reassign-${v.id}`, fromVisits: !onJob }); } }, "Reassign"),
     h("button", { class: "btn btn-text", type: "button", id: `visit-change-${v.id}`, disabled: busy, "aria-describedby": title, onclick: () => { if (!answering(v)) openForm({ visitId: v.id, route, opener: `visit-change-${v.id}`, fromVisits: !onJob }); } }, "Change"),
+    // An upcoming visit is canceled, not removed (journeys review, B1): it stays as canceled, and the client is told.
+    // Remove stays for a done or past visit, and for one made in the last 10 minutes (a mistake).
+    !done && !late && h("button", { class: "btn btn-text", type: "button", id: `visit-cancel-${v.id}`, disabled: busy, "aria-describedby": title, onclick: () => { if (!answering(v)) openCancel(v, route, onJob); } }, "Cancel visit"),
     // (Not offered to an editor while a team admin has made deleting admin-only: see "Editors can delete" on the Team page.)
-    removeButton(v, route, title, busy)));
+    (done || late || Date.now() - (Number(d.createdAt) || 0) < 10 * 60_000) && removeButton(v, route, title, busy)));
+}
+
+// Cancel visit (B1): a Material 3 dialog with an optional reason for the client; the visit is kept as canceled
+// (canceledAt, canceledBy "team", cancelReason, canceledByID, canceledByName) and the service emails the client once.
+// A failed save keeps the dialog open with the reason as typed.
+function openCancel(v, route, onJob, loaded = false) {
+  // (Whether the client has an email on file is said in the dialog: the links are read first when not known yet.)
+  if (store.shares === null && !loaded) { loadShares().catch(() => {}).then(() => openCancel(v, route, onJob, true)); return; }
+  document.getElementById("cancel-ask")?.close();
+  const d = v.data, j = job(d.jobID), emailed = clientHasEmail(d.jobID), me = store.user ? store.user.id : "";
+  const reason = h("textarea", { class: "field", id: "cancel-reason", rows: "3", maxlength: "500", "aria-describedby": "cancel-reason-hint" });
+  const err = h("p", { class: "error", role: "alert", id: "cancel-problem", hidden: true });
+  const say = (text) => { err.hidden = !text; err.textContent = ""; if (text) add(err, icon("close"), h("span", { text })); };
+  const back = h("button", { class: "btn btn-text", type: "button", id: "cancel-ask-back" }, "Keep visit");
+  const go = h("button", { class: "btn btn-text", type: "button", id: "cancel-ask-yes" }, "Cancel visit");
+  let working = false;
+  const dlg = h("dialog", { class: "ask cancel-ask", id: "cancel-ask", role: "alertdialog", "aria-modal": "true", "aria-labelledby": "cancel-ask-t", "aria-describedby": "cancel-ask-m" },
+    h("h2", { id: "cancel-ask-t", text: "Cancel this visit?" }),
+    h("p", { id: "cancel-ask-m", text: `${who(d)}'s visit to ${jobName(j)} on ${dayLabel(d.day)} will be canceled. It stays on the job as canceled. ${emailed ? "The client is emailed." : NO_EMAIL}` }),
+    h("div", { class: "search" }, h("label", { for: "cancel-reason", text: "Reason for the client (optional)" }), reason,
+      h("p", { class: "style-note", id: "cancel-reason-hint", text: emailed ? "Included in the email and shown on their page." : "Shown on their page." })),
+    err,
+    h("div", { class: "actions" }, back, go));
+  back.addEventListener("click", () => { if (!working) dlg.close(); });
+  go.addEventListener("click", async () => {
+    if (working) return;
+    working = true; go.disabled = back.disabled = true; say("");
+    const fields = { canceledAt: Date.now(), canceledBy: "team", cancelReason: reason.value.trim().slice(0, 500), ...(me ? { canceledByID: me, canceledByName: personName(me) || store.user?.name || "" } : {}) };
+    const said = `Visit canceled. ${emailed ? EMAILED : NO_EMAIL}`;
+    const got = await send(v.id, { fields }, v.seq || 0, route, said, onJob ? "job-visit-assign" : "visits-assign");
+    working = false; go.disabled = back.disabled = false;
+    if (got === "saved") { dlg.close(); notice(said); }
+    else if (got === "conflict" || got === "failed") dlg.close();
+    else say(got);
+  });
+  dlg.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Tab") return;
+    const f = [...dlg.querySelectorAll("textarea, button:not([disabled])")], at = f.indexOf(document.activeElement);
+    if (ev.shiftKey ? at <= 0 : at === f.length - 1) { ev.preventDefault(); f[ev.shiftKey ? f.length - 1 : 0].focus(); }
+  });
+  dlg.addEventListener("cancel", (ev) => { if (working) ev.preventDefault(); });
+  dlg.addEventListener("close", () => { dlg.remove(); document.getElementById(`visit-cancel-${v.id}`)?.focus(); });
+  document.body.appendChild(dlg);
+  dlg.showModal();
+  reason.focus();
 }
 const removeButton = (v, route, title, busy) => canDeleteWork() && h("button", { class: "btn btn-text", type: "button", id: `visit-remove-${v.id}`, disabled: busy, "aria-describedby": title, onclick: () => { if (answering(v)) return; vui.confirm = v.id; route.redraw(`visit-remove-no-${v.id}`); } }, "Remove");
 function removeConfirm(v, route, onJob) {
@@ -249,7 +328,7 @@ function removeConfirm(v, route, onJob) {
 // remove it (for those allowed to delete, after asking): a new visit is assigned instead.
 // Only a job's own page lists these; they are never work to do on Today or the Visits page.
 function canceledLine(d) {
-  const by = d.canceledBy === "client" || !d.canceledBy ? "Canceled by client" : "Canceled";
+  const by = d.canceledBy === "client" || !d.canceledBy ? "Canceled by client" : d.canceledByName ? `Canceled by ${d.canceledByName}` : "Canceled by your team";
   const why = String(d.cancelReason || "").trim();
   return why ? `${by} · “${why}”` : by;
 }
@@ -279,10 +358,17 @@ function canceledRow(v, route, onJob) {
 const reqs = { team: "", at: 0, loading: false, pending: new Map(), proposed: new Map(), sending: new Map(), failed: new Map(), moved: 0, seen: false };
 const fresh = () => ({ team: store.teamId, at: 0, loading: false, pending: new Map(), proposed: new Map(), sending: new Map(), failed: new Map(), moved: 0, seen: false });
 const answering = (v) => { const r = reqs.pending.get(String(v.id).toLowerCase()); return !!(r && reqs.sending.has(r.id)); };
+// What the client was told is said as it happened (journeys review, B4): the service's emailStatus after an answer,
+// and for a cancel the link's email on file.
+export const EMAILED = "The client was emailed.";
+export const NO_EMAIL = "No email on file for this client. Share the link or call them.";
+const NOT_SENT = "The email to the client didn't go. Share the link or call them.";
+const toldWords = (got) => (got && got.emailStatus === "sent" ? EMAILED : got && got.emailStatus === "failed" ? NOT_SENT : got && got.emailStatus === undefined && got.emailed ? EMAILED : NO_EMAIL);
+const clientHasEmail = (jobId) => { const s = shareFor(jobId); return !!(s && s.appointment && s.appointment.clientEmailSet); };
 const REQ_WORDS = {
-  accept: "Visit moved. The client gets an email.",
-  decline: "Request declined. The client gets an email.",
-  propose: "Another time sent to the client.",
+  accept: "Visit moved.",
+  decline: "Request declined.",
+  propose: "Another time proposed.",
   already: "That request has already been answered.",
   offline: "Couldn't send that. Check your connection and try again.",
 };
@@ -365,6 +451,8 @@ const whenLong = (day, time, window) => `${weekday(day)} · ${time ? clock(time)
 /// The visit as it stands: "Sun, Jan 3 · Morning".
 const currentLine = (v) => `${weekday(v.data.day)} · ${arrivalShort(v)}`;
 const askedText = (r) => whenLong(r.day, "", r.window);
+/// "Thu, Jan 7 · Afternoon": the client's own request, short (a button's words).
+const askedShort = (r) => `${weekday(r.day)} · ${WINDOW_SHORT[r.window] || "Any time"}`;
 
 // Under a visit with a pending request: the tinted card, "Reschedule requested", the time asked for and the client's note;
 // for anyone who can change visits, the three decisions in view (they wrap on a narrow screen): Accept new time (the one
@@ -380,7 +468,9 @@ function requestCard(v, route) {
       h("p", { class: "visit-request-line", id: `visit-request-line-${v.id}`, text: askedText(r) }),
       r.note && h("p", { class: "visit-request-note", id: `visit-request-note-${v.id}`, text: `“${r.note}”` }),
       // The client pressed Accept on a time proposed from here, but the person had another visit by then: it is back to answer.
-      r.tried && h("p", { class: "visit-request-hint", id: `visit-request-tried-${v.id}`, text: `The client tried to accept ${r.tried}, but that time is no longer free. The visit hasn't moved. Propose another time.` })));
+      // Accept new time is then about the time the client first asked for (the service accepts r.day and r.window), never
+      // the proposed time that was taken: the button names it.
+      r.tried && h("p", { class: "visit-request-hint", id: `visit-request-tried-${v.id}`, text: `The client tried to accept ${r.tried}, but that time is no longer free. The visit hasn't moved. Accept the time they first asked for, or propose another time.` })));
   if (!canChange()) return card;
   // An answer that didn't go: the three decisions are back, with what went wrong and the same answer to try again.
   if (failed) add(card, h("p", { class: "error visit-request-problem", role: "alert", id: `visit-request-problem-${v.id}` }, icon("close"), h("span", { text: failed.told }),
@@ -388,7 +478,7 @@ function requestCard(v, route) {
   const label = (action, words) => (doing === action ? SENDING[action] : words);
   return add(card, h("div", { class: "visit-request-actions" },
     h("button", { class: "btn btn-filled", type: "button", id: `visit-request-accept-${v.id}`, disabled: busy, "aria-describedby": `visit-request-line-${v.id}`,
-      onclick: () => decide(v, r, "accept", {}, route) }, label("accept", "Accept new time")),
+      onclick: () => decide(v, r, "accept", {}, route) }, label("accept", r.tried ? `Accept ${askedShort(r)}` : "Accept new time")),
     h("button", { class: "btn btn-text", type: "button", id: `visit-request-propose-${v.id}`, disabled: busy, "aria-describedby": `visit-request-line-${v.id}`,
       onclick: () => openPropose(v, r, route) }, "Propose another time"),
     h("button", { class: "btn btn-text", type: "button", id: `visit-request-decline-${v.id}`, disabled: busy, "aria-describedby": `visit-request-line-${v.id}`,
@@ -396,7 +486,7 @@ function requestCard(v, route) {
 }
 // After Propose another time: the same card, saying what was sent and that the current visit stays until the client
 // agrees. Nothing to press: the client accepts on their link, the service moves the visit, and this goes.
-export const AWAITING = "The current visit stays scheduled until the client accepts. When the client accepts, the visit will update automatically.";
+export const AWAITING = "The current visit stays scheduled until the client accepts. It will then update automatically.";
 function awaitingCard(v) {
   const p = proposalFor(v);
   if (!p) return null;
@@ -446,7 +536,7 @@ async function decide(v, r, action, extra, route, inDialog = false) {
     ensureRequests(route);
     return told;
   }
-  const said = got && got.warning && got.warning.message ? `${REQ_WORDS[action]} ${got.warning.message}` : REQ_WORDS[action];
+  const said = [REQ_WORDS[action], toldWords(got), got && got.warning && got.warning.message].filter(Boolean).join(" ");
   notice(said); announce(said);
   route.redraw(change);
   ensureRequests(route);
@@ -503,6 +593,10 @@ function openPropose(v, r, route) {
     if (a.problem) { say(a.problem); return arrival.timeField.focus(); }
     const hit = clashOf(v.id, v.data.assigneeID, day, a.time);
     if (hit && hit.kind === "clash") { say(CLASH(hit)); return arrival.timeField.focus(); }
+    if (hit && hit.kind === "overlap") {
+      working = true; const yes = await confirmOverlap(hit, "Send anyway"); working = false;
+      if (!yes) return submit.focus();
+    }
     const extra = { day, ...(a.time ? { time: a.time } : { window: a.window || "any" }) };
     const words = note.value.trim().slice(0, 500);
     if (words) extra.note = words;
@@ -522,7 +616,7 @@ function openPropose(v, r, route) {
       h("div", { class: "search" }, h("label", { for: "propose-note", text: "Note to the client (optional)" }), note)),
     h("div", { class: "sheet-foot" },
       err,
-      h("p", { class: "style-note", id: "propose-foot-note", text: "Your current visit remains scheduled until the client accepts the new time. We'll email the client your proposal." }),
+      h("p", { class: "style-note", id: "propose-foot-note", text: `${AWAITING} We'll email the client your proposal.` }),
       h("div", { class: "actions" }, submit, h("button", { class: "btn btn-outline", type: "button", id: "propose-cancel", onclick: () => { if (!working) d.close(); } }, "Cancel"))));
   const d = h("dialog", { class: "sheet sheet-pinned", id: "propose-sheet", "aria-labelledby": "propose-title" },
     h("header", { class: "sheet-top" }, h("h2", { id: "propose-title", text: "Propose another time" }),
@@ -687,6 +781,21 @@ function openForm({ jobId = "", visitId = "", route, opener = "", fromVisits = f
   const hitNow = (at) => (!old || person !== old.assigneeID || dateField.value !== old.day || at !== oldTime ? clashOf(visitId, person, dateField.value, at) : null);
   const arrival = arrivalPicker("visit", { time: oldTime, window: oldWindow }, () => paintClash());
   paintClash = () => { say(""); overlap.show(hitNow(arrival.exact())); };
+  // "Send confirmation to the client" (journeys review, B3): offered while the job has no client link, or one with no
+  // email on file (otherwise "Visit confirmed" goes by itself). It takes the email, makes the link if needed and sends the
+  // existing "Visit confirmed" email once the visit is saved.
+  const confirmSend = h("input", { type: "checkbox", id: "visit-confirm-send" });
+  const confirmEmail = h("input", { class: "field", id: "visit-confirm-email", type: "email", autocomplete: "off", inputmode: "email", maxlength: "200", placeholder: "name@example.com" });
+  const emailRow = h("div", { class: "search", id: "visit-confirm-email-row", hidden: true }, h("label", { for: "visit-confirm-email", text: "Client's email" }), confirmEmail);
+  const confirmBox = h("fieldset", { class: "choices", id: "visit-confirm", hidden: true }, h("legend", { text: "Client confirmation" }),
+    h("label", { class: "choice" }, confirmSend, h("span", { text: "Send confirmation to the client" })), emailRow,
+    h("p", { class: "style-note", id: "visit-confirm-note", text: "They get the Visit confirmed email, with a link to follow this job. No email on file for this client yet." }));
+  confirmSend.addEventListener("change", () => { emailRow.hidden = !confirmSend.checked; if (confirmSend.checked) confirmEmail.focus(); });
+  const jobNow = () => (fixedJob ? fixedJob.id : jobField ? jobField.value : "");
+  const paintConfirm = () => { const jid = jobNow(); confirmBox.hidden = !(canChange() && jid && store.shares !== null && !clientHasEmail(jid)); };
+  if (jobField) jobField.addEventListener("change", paintConfirm);
+  if (store.shares === null) loadShares().then(paintConfirm).catch(() => {}); else paintConfirm();
+  const confirming = () => !confirmBox.hidden && confirmSend.checked;
   const note = h("textarea", { class: "field", id: "visit-note", rows: "3", maxlength: String(NOTE_MAX), placeholder: "e.g. Check the chimney flashing", "aria-describedby": "visit-note-hint" });
   note.value = old ? String(old.note || "").slice(0, NOTE_MAX) : "";
   const submit = h("button", { class: "btn btn-filled", type: "submit", id: "visit-save" }, old ? "Save changes" : "Assign");
@@ -704,6 +813,12 @@ function openForm({ jobId = "", visitId = "", route, opener = "", fromVisits = f
     const at = a.time, win = a.window;
     const hit = hitNow(at);
     if (hit && hit.kind === "clash") { say(CLASH(hit)); return arrival.timeField.focus(); }
+    const clientEmail = confirming() ? confirmEmail.value.trim().toLowerCase() : "";
+    if (confirming() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clientEmail)) { say("Enter the client's email, like name@example.com."); return confirmEmail.focus(); }
+    if (hit && hit.kind === "overlap") {
+      working = true; const yes = await confirmOverlap(hit, "Save anyway"); working = false;
+      if (!yes) return submit.focus();
+    }
     day = dateField.value;
     const reports = options.filter((o) => chosen.has(o.write)).map((o) => o.write), words = note.value.trim().slice(0, NOTE_MAX);
     let mine, id = visitId;
@@ -721,15 +836,28 @@ function openForm({ jobId = "", visitId = "", route, opener = "", fromVisits = f
       }
       if (JSON.stringify(reports) !== JSON.stringify(reportsOf(old))) fields.templates = reports;
       if (words !== String(old.note || "")) fields.note = words;
-      if (!Object.keys(fields).length) return d.close();
-      mine = { fields };
+      if (!Object.keys(fields).length && !clientEmail) return d.close();
+      mine = Object.keys(fields).length ? { fields } : null;
     } else {
       id = crypto.randomUUID().toUpperCase();
       mine = { whole: { jobID: j.id, assigneeID: p.id, assigneeName: p.name, day, templates: reports, note: words, createdBy: personName(me) || store.user?.name || "", ...(me ? { createdByID: me } : {}), createdAt: Date.now(), doneAt: null, ...(at ? { time: at } : {}), ...(win ? { window: win } : {}) } };
     }
     working = true; submit.disabled = true; submit.setAttribute("aria-busy", "true"); say("");
     const said = old ? "The visit was changed." : `Visit assigned to ${p.name} for ${dayLabel(day)}.`;
-    const got = await send(id, mine, base, route, said, opener);
+    const got = mine ? await send(id, mine, base, route, said, opener) : "saved";
+    // The confirmation goes once the visit is saved (the service sends "Visit confirmed" for the visit as it stands).
+    let told = "";
+    if (got === "saved" && clientEmail) {
+      try {
+        const r = await api.setClientEmail(store.teamId, j.id, clientEmail, id);
+        told = r.visitConfirmation === "sent" ? " Confirmation sent to the client." : r.visitConfirmation === "already_sent" ? " The client already has this confirmation."
+          : r.visitConfirmation === "not_upcoming" ? " No confirmation sent: that day has passed." : " The client's email was saved.";
+        loadShares().catch(() => {});
+      } catch (e) {
+        if (e && e.kind === "signedout") { working = false; d.close(); return route.problem(e); }
+        told = ` The visit was saved, but the confirmation didn't go: ${(e && e.message) || "try again from the job's client link."}`;
+      }
+    }
     working = false; submit.disabled = false; submit.removeAttribute("aria-busy");
     if (got === "saved") {
       // From the Visits page, the day or week the visit is now in is the one showing, so it is seen.
@@ -738,7 +866,7 @@ function openForm({ jobId = "", visitId = "", route, opener = "", fromVisits = f
         vui.week = weekOf(day, today);
         route.redraw(opener);
       }
-      d.close(); notice(said);
+      d.close(); notice(mine ? said + told : told.trim());
     }
     else if (got === "conflict") d.close();
     else if (got !== "failed") say(got);
@@ -753,7 +881,7 @@ function openForm({ jobId = "", visitId = "", route, opener = "", fromVisits = f
     h("fieldset", { class: "choices" }, h("legend", { text: "Which day" }),
       h("div", { class: "segs", role: "group", "aria-label": "Which day" }, quick),
       h("div", { class: "search" }, h("label", { for: "visit-day", text: "Date" }), dateField)),
-    arrival.el, overlap.el,
+    arrival.el, overlap.el, confirmBox,
     h("fieldset", { class: "choices", id: "visit-reports" }, h("legend", { text: "Reports to complete" }),
       h("p", { class: "style-note", text: "Optional. They see these on the visit so they know what's expected." }),
       options.map((o, i) => h("label", { class: "choice" },

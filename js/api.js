@@ -48,6 +48,7 @@ async function send(method, path, body, raw, file) {
   throw new Problem("refused", said || SENTENCES.server, code);
 }
 
+const localZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined; } catch { return undefined; } };
 export const api = {
   start: (email) => send("POST", "/auth/start", { email }),
   // `web: true` tells the service this sign-in is from the office web app: it lasts 30 days, and the reply says when
@@ -83,6 +84,9 @@ export const api = {
   // the report to approve; a draft named this way is shown on the link. Without `ask` the request is what it always was.
   createShare: (team, job, ask) => send("POST", `/teams/${team}/shares`, ask ? { job, askApproval: !!ask.on, ...(ask.on && ask.report ? { report: ask.report } : {}) } : { job }),
   removeShare: (team, job) => send("DELETE", `/teams/${team}/shares/${encodeURIComponent(job)}`),
+  // The client's email on the job's link (made if there is none); with `visitId`, "visit confirmed" for that visit now
+  // (the service answers visitConfirmation: sent | already_sent | no_email | not_upcoming | unknown_visit).
+  setClientEmail: (team, job, clientEmail, visitId) => send("POST", `/teams/${team}/shares`, { job, clientEmail, tz: localZone(), ...(visitId ? { confirmVisit: visitId } : {}) }),
   file: async (team, name) => (await send("GET", `/teams/${team}/files/${encodeURIComponent(name)}`, undefined, true)).blob(),
   // The same route the phones upload photos and report PDFs through.
   putFile: (team, name, bytes, type) => send("PUT", `/teams/${team}/files/${encodeURIComponent(name)}`, undefined, false, { bytes, type }),

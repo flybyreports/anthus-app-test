@@ -347,6 +347,20 @@ function clientLink(j, route) {
   if (store.shares === null) return add(box, h("p", { class: "muted", text: "Checking for a client link…" }));
   const s = shareFor(j.id);
   const viewerNote = !canChange() && h("p", { class: "note" }, icon("lock"), "Your role is Viewer, so you can copy and preview this link, but not create one or stop sharing. Ask a team admin or editor.");
+  // The client's email on the link (journeys review, B3; the phones have the same field): appointment emails (visit
+  // confirmed, changed or canceled) go to it. Never shown back; only whether one is on file.
+  const emailSet = !!(s && s.appointment && s.appointment.clientEmailSet);
+  const emailField = h("input", { class: "field", id: "cl-email", type: "email", autocomplete: "off", inputmode: "email", maxlength: "200", placeholder: "name@example.com", "aria-describedby": "cl-email-state" });
+  const emailBox = canChange() && h("form", { class: "cl-email", id: "cl-email-form", novalidate: true, onsubmit: (ev) => {
+    ev.preventDefault();
+    const value = emailField.value.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) { notice("Enter the client's email, like name@example.com."); return emailField.focus(); }
+    ev.submitter && (ev.submitter.disabled = true); focus = "cl-email";
+    act(() => api.setClientEmail(store.teamId, j.id, value), s ? "The client's email was saved." : "The client link was created with the client's email.");
+  } },
+    h("div", { class: "search" }, h("label", { for: "cl-email", text: emailSet ? "Client's email (on file; type a new one to change it)" : "Client's email" }), emailField),
+    h("p", { class: "style-note", id: "cl-email-state", text: emailSet ? "Appointment emails go to the email on file." : "No email on file for this client. Appointment emails (visit confirmed, changed or canceled) go to it once added." }),
+    h("div", { class: "actions" }, h("button", { class: "btn btn-outline", type: "submit", id: "cl-email-save" }, s ? "Save email" : "Create link with email")));
   if (!s) {
     return add(box,
       h("p", { class: "status-line" }, h("span", { class: "chip chip-draft", text: "Link off" }), "This job has no client link."),
@@ -358,6 +372,7 @@ function clientLink(j, route) {
           const asking = ui.askApproval === j.id;
           act(async () => { await shareJob(j.id, asking ? { on: true } : null); ui.askApproval = ""; }, asking ? "The client link was created. It asks the client to approve." : "The client link was created.");
         } }, icon("link"), "Create client link")),
+      emailBox,
       viewerNote);
   }
   // Owner's Office review (31 Dec): the status stays in view ("Link active"); views and the last opening are secondary;
@@ -369,7 +384,8 @@ function clientLink(j, route) {
     h("p", { class: "status-line" }, h("span", { class: "chip chip-ok", id: "cl-status" }, icon("check"), "Link active"),
       h("span", { class: "muted small", id: "cl-opened", text: opened + (s.created_at ? ` · Created ${date(s.created_at)}` : "") })),
     shown && h("div", { class: "search" }, h("label", { for: "cl-url", text: "Link to send to your client" }), field),
-    h("p", { class: "muted small", text: s.all_photos ? "Shows this job's submitted reports and all of the job's photos." : "Shows this job's submitted reports and the photos in them. Drafts stay with your team." }));
+    h("p", { class: "muted small", text: s.all_photos ? "Shows this job's submitted reports and all of the job's photos." : "Shows this job's submitted reports and the photos in them. Drafts stay with your team." }),
+    emailBox);
   // Where the client's approval stands, and (until they approve) the choice to ask for it.
   const ap = linkApproval(s), target = report(linkAsksFor(s));
   if (ap) {
