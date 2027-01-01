@@ -395,6 +395,12 @@ select.field { background: var(--surface); }
 .visit-request-line { font: var(--body-large); letter-spacing: var(--ls-body-large); color: var(--on-primary-c); }
 .visit-request-note { font: var(--body-medium); letter-spacing: var(--ls-body-medium); color: var(--on-primary-c); white-space: pre-line; }
 .visit-request-hint { font: var(--body-small); letter-spacing: var(--ls-body-small); color: var(--on-primary-c); }
+/* An answer that didn't go (owner's review, 1 Jan 2027): what went wrong, and the same answer again. On the card's own color. */
+.visit-request-problem { grid-column: 2; align-items: center; margin-top: 8px; color: var(--on-primary-c); font: var(--body-medium); letter-spacing: var(--ls-body-medium); }
+.visit-request-problem > span:not(.icon) { flex: 1; min-width: 0; }
+.visit-request-problem .btn { flex: none; }
+/* "Potential overlap" in the visit and propose forms: the existing warning note, inside a form. */
+.visit-overlap { margin: 12px 0 0; }
 .visit-request .btn-text { color: var(--on-primary-c); }
 .visit-request-actions { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 8px; }
 /* "Needs response" on Today and the Visits page */
