@@ -339,10 +339,24 @@ function askLeave(m, route) {
     } });
 }
 
+// ---------------------------------------------------------------- Read-only settings and saving
+// Someone who can't change a setting sees its state in words (owner's review, 31 Dec 2026): "On" or "Off", styled as a
+// label, not as a chip or button (no border, no pointer, not focusable), beside "Set by your team admin."
+const stateLabel = (on, id) => h("span", { class: "setting-state" + (on ? " is-on" : ""), id }, on && icon("check"), on ? "On" : "Off");
+// An admin's switch says it is saving while it is, then "Saved" for a few seconds (the toast says what changed).
+function savingLine(st, id) {
+  if (st.saving) return h("span", { class: "style-note setting-saving", id, role: "status" }, "Saving…");
+  if (Date.now() - (st.savedAt || 0) < 4000) {
+    setTimeout(() => { const e = document.getElementById(id); if (e) e.textContent = ""; }, 4000 - (Date.now() - st.savedAt));
+    return h("span", { class: "style-note setting-saving", id, role: "status" }, icon("check"), "Saved");
+  }
+  return h("span", { class: "style-note setting-saving", id, role: "status" });
+}
+
 // ---------------------------------------------------------------- "Editors can delete job content"
 // Renamed (owner, 31 Dec 2026; was "Editors can delete photos and reports"): the same setting, the same behavior.
 const DELETE_NAME = "Editors can delete job content", DELETE_MEANS = "When off, only admins can delete jobs, visits, photos and videos, reports, scanned docs and edited copies. Editors can still change what's in a report.";
-const del = { saving: false, problem: "", team: "" };
+const del = { saving: false, problem: "", team: "", savedAt: 0 };
 export function deleteSetting(t, route) {
   if (!knowsTeamSettings(t)) return null;
   if (del.team !== t.id) { del.team = t.id; del.saving = false; del.problem = ""; }
@@ -350,11 +364,11 @@ export function deleteSetting(t, route) {
   const words = (...more) => h("span", { class: "switch-words" }, h("span", { class: "switch-name", id: "delete-name", text: DELETE_NAME }), h("span", { class: "style-note", id: "delete-means", text: DELETE_MEANS }), ...more);
   if (!isAdmin(t)) {
     return h("div", { class: "switch switch-fixed", id: "delete-fixed" }, words(h("span", { class: "style-note", text: "Set by your team admin." })),
-      h("span", { class: on ? "chip chip-ok" : "chip chip-draft", id: "delete-state" }, on && icon("check"), on ? "On" : "Off"));
+      stateLabel(on, "delete-state"));
   }
   const input = h("input", { type: "checkbox", role: "switch", id: "delete-switch", checked: on, disabled: del.saving, "aria-describedby": "delete-means", onchange: async (ev) => {
     const want = ev.target.checked, teamId = t.id;
-    del.saving = true; del.problem = ""; ev.target.disabled = true;
+    del.saving = true; del.problem = ""; ev.target.disabled = true; route.redraw("delete-switch");
     try {
       const got = await api.setTeamSettings(teamId, { editorsCanDelete: want });
       const now = got && got.settings && got.settings.editorsCanDelete;
@@ -362,7 +376,7 @@ export function deleteSetting(t, route) {
       const mine = store.teams.find((x) => x.id === teamId);
       if (mine) mine.teamSettings = { ...(mine.teamSettings || {}), ...got.settings };
       const said = now ? "Editors can now delete job content." : "Now only admins can delete job content.";
-      notice(said); announce(said);
+      del.savedAt = Date.now(); notice(said); announce(said);
     } catch (e) {
       del.saving = false;
       if (e && e.kind === "signedout") return route.problem(e);
@@ -373,7 +387,7 @@ export function deleteSetting(t, route) {
     if (store.teamId === teamId) route.redraw("delete-switch");
   } });
   return add(document.createDocumentFragment(),
-    h("label", { class: "switch", for: "delete-switch" }, words(), input, h("span", { class: "switch-track", "aria-hidden": "true" })),
+    h("label", { class: "switch", for: "delete-switch" }, words(savingLine(del, "delete-saving")), input, h("span", { class: "switch-track", "aria-hidden": "true" })),
     del.problem && h("p", { class: "note note-warn team-note", role: "alert", id: "delete-problem" }, icon("warn"), del.problem));
 }
 
@@ -381,8 +395,9 @@ export function deleteSetting(t, route) {
 // Phase 4 (31 Dec 2026; the team setting `shareTechWithClients`, off by default): what the client link's status card may
 // show about who is coming. A team admin turns it on; everyone else sees whether it is on. The photo is the person's
 // profile photo, set in the app on their phone (this page does not upload one).
-const TECH_NAME = "Share the technician's first name and photo with clients", TECH_MEANS = "Clients see who is coming on their job link: the first name and profile photo of the person assigned to the next visit.";
-const tech = { saving: false, problem: "", team: "" };
+// What clients see, exactly (owner's review, 31 Dec 2026; checked against the service's appointments.js cardFor).
+const TECH_NAME = "Share the technician's first name and photo with clients", TECH_MEANS = "Clients see who is coming on their job link: the first name and profile photo (or first initial, with no photo) of the person assigned to their next confirmed visit. It updates if the visit is reassigned or canceled. Contact details and location are never shown.";
+const tech = { saving: false, problem: "", team: "", savedAt: 0 };
 export const knowsShareTech = (t = team()) => knowsTeamSettings(t) && typeof t.teamSettings.shareTechWithClients === "boolean";
 export function shareTechSetting(t, route) {
   if (!knowsShareTech(t)) return null;
@@ -391,11 +406,11 @@ export function shareTechSetting(t, route) {
   const words = (...more) => h("span", { class: "switch-words" }, h("span", { class: "switch-name", id: "tech-name", text: TECH_NAME }), h("span", { class: "style-note", id: "tech-means", text: TECH_MEANS }), ...more);
   if (!isAdmin(t)) {
     return h("div", { class: "switch switch-fixed team-note", id: "tech-fixed" }, words(h("span", { class: "style-note", text: "Set by your team admin." })),
-      h("span", { class: on ? "chip chip-ok" : "chip chip-draft", id: "tech-state" }, on && icon("check"), on ? "On" : "Off"));
+      stateLabel(on, "tech-state"));
   }
   const input = h("input", { type: "checkbox", role: "switch", id: "tech-switch", checked: on, disabled: tech.saving, "aria-describedby": "tech-means", onchange: async (ev) => {
     const want = ev.target.checked, teamId = t.id;
-    tech.saving = true; tech.problem = ""; ev.target.disabled = true;
+    tech.saving = true; tech.problem = ""; ev.target.disabled = true; route.redraw("tech-switch");
     try {
       const got = await api.setTeamSettings(teamId, { shareTechWithClients: want });
       const now = got && got.settings && got.settings.shareTechWithClients;
@@ -403,7 +418,7 @@ export function shareTechSetting(t, route) {
       const mine = store.teams.find((x) => x.id === teamId);
       if (mine) mine.teamSettings = { ...(mine.teamSettings || {}), ...got.settings };
       const said = now ? "Clients now see the technician's first name and photo." : "Clients no longer see the technician's name and photo.";
-      notice(said); announce(said);
+      tech.savedAt = Date.now(); notice(said); announce(said);
     } catch (e) {
       tech.saving = false;
       if (e && e.kind === "signedout") return route.problem(e);
@@ -414,7 +429,7 @@ export function shareTechSetting(t, route) {
     if (store.teamId === teamId) route.redraw("tech-switch");
   } });
   return add(document.createDocumentFragment(),
-    h("label", { class: "switch team-note", for: "tech-switch" }, words(), input, h("span", { class: "switch-track", "aria-hidden": "true" })),
+    h("label", { class: "switch team-note", for: "tech-switch" }, words(savingLine(tech, "tech-saving")), input, h("span", { class: "switch-track", "aria-hidden": "true" })),
     tech.problem && h("p", { class: "note note-warn team-note", role: "alert", id: "tech-problem" }, icon("warn"), tech.problem));
 }
 
@@ -435,7 +450,7 @@ export function footerSetting(t, route) {
   if (!isAdmin(t)) {
     const shown = FOOTER_FIELDS.map(([k]) => String(f[k] || "").trim()).filter(Boolean).join(" · ");
     return h("div", { class: "switch switch-fixed", id: "footer-fixed" }, words(f.on && shown ? h("span", { id: "footer-details", text: shown }) : null, h("span", { class: "style-note", text: "Set by your team admin." })),
-      h("span", { class: f.on ? "chip chip-ok" : "chip chip-draft", id: "footer-state" }, f.on && icon("check"), f.on ? "On" : "Off"));
+      stateLabel(f.on, "footer-state"));
   }
   const draft = foot.draft || (foot.draft = { phone: f.phone || "", email: f.email || "", website: f.website || "" });
   const save = async (fields, focusId, said) => {
@@ -449,6 +464,7 @@ export function footerSetting(t, route) {
       const mine = store.teams.find((x) => x.id === teamId);
       if (mine) mine.teamSettings = { ...(mine.teamSettings || {}), ...got.settings };
       foot.draft = { phone: now.phone || "", email: now.email || "", website: now.website || "" };
+      foot.savedAt = Date.now();
       const text = said(now);
       notice(text); announce(text);
     } catch (e) {
@@ -468,10 +484,13 @@ export function footerSetting(t, route) {
   const form = h("form", { class: "footer-form", id: "footer-form", novalidate: true, onsubmit: (ev) => {
     ev.preventDefault();
     const fieldsNow = Object.fromEntries(FOOTER_FIELDS.map(([k]) => [k, String(draft[k] || "").trim()]));
-    save(fieldsNow, "footer-save", () => "Contact details on reports saved.");
-  } }, ...fields, h("div", { class: "actions" }, h("button", { class: "btn btn-filled", type: "submit", id: "footer-save", disabled: foot.saving }, foot.saving ? "Saving…" : "Save contact details")));
+    save(fieldsNow, "footer-save", (now) => (now.on ? "Contact details on reports saved." : "Contact details saved. They aren't shown on reports while this is off."));
+  } },
+    // While it is off the details can still be filled in and saved, ready for when it is turned on.
+    !f.on && h("p", { class: "note footer-off", id: "footer-off" }, icon("eye"), "Not shown on reports while off. Save your details now, and they appear once you turn this on."),
+    ...fields, h("div", { class: "actions" }, h("button", { class: "btn btn-filled", type: "submit", id: "footer-save", disabled: foot.saving }, foot.saving ? "Saving…" : "Save contact details")));
   return add(document.createDocumentFragment(),
-    h("label", { class: "switch", for: "footer-switch" }, words(), input, h("span", { class: "switch-track", "aria-hidden": "true" })),
+    h("label", { class: "switch", for: "footer-switch" }, words(savingLine(foot, "footer-saving")), input, h("span", { class: "switch-track", "aria-hidden": "true" })),
     form,
     foot.problem && h("p", { class: "note note-warn team-note", role: "alert", id: "footer-problem" }, icon("warn"), foot.problem));
 }

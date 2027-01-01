@@ -9,7 +9,7 @@ import * as editor from "./editor.js";
 import * as sending from "./send.js";
 import { h, add, icon, time, date, dayName, when, fullWhen, count, announce, statusChip, approvalWords, approvalLine, earlierWords } from "./dom.js";
 import { photoFrame, openPhoto, download, notice, photoAlt } from "./photos.js";
-import { jobVisits, todayLine, dropVisits, assignVisit, arrivalShort } from "./visits.js";
+import { jobVisits, todayLine, dropVisits, assignVisit, arrivalShort, needsResponse } from "./visits.js";
 import { jobPayments, todayPayments, paymentSettings, dropPayments } from "./payments.js";
 import { openNewReport } from "./newreport.js";
 import { googleButtons } from "./gdocs.js";
@@ -39,6 +39,8 @@ export function todayList(route) {
   const box = h("div", {}, paneHead("Today", h("p", { class: "muted", text: week ? "New photos and reports from the last 7 days. This list updates by itself." : "New photos and reports from your team today. This list updates by itself." }), switcher));
   if (!store.loaded) return add(box, loading());
   add(box, todayLine());      // "3 visits today, 1 done", only on a day that has visits
+  const waiting = needsResponse(route, "today");      // clients' reschedule requests still waiting, each a link to the visit
+  if (waiting) add(box, h("div", { class: "day" }, waiting));
   add(box, todayPayments());  // what the company is still owed, only while payments show (the phones' Home card)
   const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
   const events = recentActivity(7).filter((e) => week || e.at >= midnight.getTime());
@@ -236,7 +238,7 @@ function signoffSetting(t, route) {
   if (t.role !== "owner") {
     return add(box, h("div", { class: "switch switch-fixed", id: "signoff-fixed" },
       words(h("span", { class: "style-note", id: "signoff-by", text: "Set by your team admin." })),
-      h("span", { class: on ? "chip chip-ok" : "chip chip-draft", id: "signoff-state" }, on && icon("check"), on ? "On" : "Off")));
+      h("span", { class: "setting-state" + (on ? " is-on" : ""), id: "signoff-state" }, on && icon("check"), on ? "On" : "Off")));
   }
   const input = h("input", { type: "checkbox", role: "switch", id: "signoff-switch", checked: on, disabled: setting.saving, "aria-describedby": "signoff-means", onchange: async (ev) => {
     const want = ev.target.checked, teamId = t.id;
@@ -339,7 +341,7 @@ function clientLink(j, route) {
     h("input", { type: "checkbox", role: "switch", id: "cl-ask", checked: on, "aria-describedby": "cl-ask-means", onchange: (ev) => onchange(ev.target.checked, ev.target) }), h("span", { class: "switch-track", "aria-hidden": "true" }));
   if (store.shares === null) return add(box, h("p", { class: "muted", text: "Checking for a client link…" }));
   const s = shareFor(j.id);
-  const viewerNote = !canChange() && h("p", { class: "note" }, icon("lock"), "Your role is Viewer, so you can look at client links but not share a job or stop sharing it. Ask a team admin or editor.");
+  const viewerNote = !canChange() && h("p", { class: "note" }, icon("lock"), "Your role is Viewer, so you can copy and preview this link, but not create one or stop sharing. Ask a team admin or editor.");
   if (!s) {
     return add(box,
       h("p", { class: "status-line" }, h("span", { class: "chip chip-draft", text: "Link off" }), "This job has no client link."),
