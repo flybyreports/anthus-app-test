@@ -49,19 +49,31 @@ export function starterBlocks(j, type, outline) {
 }
 
 /// Makes the report on the service and returns its id (or throws a Problem with a sentence to show).
-export async function makeReport(jobId, type, outline) {
+// `attempt` (follow-up item 8): what one open sheet is making, made when the sheet opens and kept for every retry: the
+// report's id, and after the first try its blocks and data, so a retry after the service saved it but the reply was lost
+// makes no second report (the retry finds it already there and is done).
+export async function makeReport(jobId, type, outline, attempt = { id: crypto.randomUUID().toUpperCase() }) {
   const j = job(jobId);
   if (!j) throw new Error("That job isn't here anymore.");
-  const id = crypto.randomUUID().toUpperCase(), now = Date.now();
-  const { title, specs } = starterBlocks(j, type, outline);
+  const now = attempt.now || Date.now();
+  attempt.now = now;
+  // (Another job chosen after a failed try is another report: a new id.)
+  if (attempt.built && attempt.built.jobId !== jobId) { attempt.id = crypto.randomUUID().toUpperCase(); attempt.built = null; }
+  const built = attempt.built || (attempt.built = { jobId, ...starterBlocks(j, type, outline), ids: null });
+  const { title, specs } = built, id = attempt.id;
+  built.ids = built.ids || specs.map(() => crypto.randomUUID().toUpperCase());
   const data = { jobID: jobId, title, reportType: type || "", status: "draft", createdAt: now, updatedAt: now, submittedAt: null, transcript: "",
     signoffName: null, signoffRole: null, signoffMethod: null, signoffAt: null, signoffSignature: null, signoffLatitude: null, signoffLongitude: null,
     signoffRequestedAt: null, style: null, cover: null, coverPhotoID: null, ...(store.user && store.user.id ? { authorId: store.user.id } : {}) };
-  const blocks = specs.map(([kind, text, items], order) => ({ kind: "block", id: crypto.randomUUID().toUpperCase(), base: 0,
+  const blocks = specs.map(([kind, text, items], order) => ({ kind: "block", id: built.ids[order], base: 0,
     data: { reportID: id, order, kind, text, items, aiDrafted: false, photoID: null } }));
   const got = await api.push(team().id, [{ kind: "report", id, data, base: 0 }, ...blocks]);
   const no = (got.refused || [])[0];
   if (no) throw new Error(no.error || "The report couldn't be made.");
+  // Already there: an earlier try of this same sheet was saved (only this sheet ever uses this id). Its copy is taken.
+  const had = (got.conflicts || []).filter((c) => c && !c.deleted);
+  for (const c of had) putRecord(c);
+  if (had.some((c) => c.kind === "report" && c.id === id)) return id;
   const seq = new Map((got.saved || []).map((s) => [`${s.kind}:${s.id}`, s.seq]));
   const mine = { updatedAt: now, updatedBy: store.user ? store.user.id : "", deleted: false };
   putRecord({ kind: "report", id, data, seq: seq.get(`report:${id}`) || 0, ...mine });
@@ -75,6 +87,7 @@ export function openNewReport({ jobId = "", opener = "", onMade }) {
   if (!store.loaded) { announce("Getting your team's jobs. Try again in a moment."); return; }
   let busy = false;
   const fixed = job(jobId);
+  const attempt = { id: crypto.randomUUID().toUpperCase() };      // this sheet's one report, made once (see makeReport)
   const body = h("div", { class: "sheet-body" });
   const d = h("dialog", { class: "sheet", id: "newreport-sheet", "aria-labelledby": "newreport-title" },
     h("header", { class: "sheet-top" }, h("h2", { id: "newreport-title", text: "New report" }),
@@ -113,13 +126,13 @@ export function openNewReport({ jobId = "", opener = "", onMade }) {
     const tpl = (templates || []).find((t) => t.id === tplPick.value);
     busy = true; go.disabled = true; go.textContent = "Making the report…";
     try {
-      const id = await makeReport(jid, typePick.value, tpl ? tpl.outline : null);
+      const id = await makeReport(jid, typePick.value, tpl ? tpl.outline : null, attempt);
       busy = false; d.close();
       announce("Report made. You can write in it now; changes save automatically.");
       onMade(id);
     } catch (e) {
       busy = false; go.disabled = false; go.textContent = "Open report";
-      err.hidden = false; err.textContent = e.kind === "offline" ? "You're offline. Nothing was made; try again when you're back online." : e.message;
+      err.hidden = false; err.textContent = e.kind === "offline" ? "You're offline. Try again when you're back online. The report is only ever made once." : e.message;
     }
   };
   document.body.appendChild(d);

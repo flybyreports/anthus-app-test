@@ -9,7 +9,7 @@ import * as editor from "./editor.js";
 import * as sending from "./send.js";
 import { h, add, icon, time, date, dayName, when, fullWhen, count, announce, statusChip, approvalWords, approvalLine, earlierWords } from "./dom.js";
 import { photoFrame, openPhoto, download, notice, photoAlt } from "./photos.js";
-import { jobVisits, todayLine, dropVisits, assignVisit, arrivalShort, needsResponse } from "./visits.js";
+import { jobVisits, todayLine, dropVisits, assignVisit, arrivalShort, needsResponse, notNotifiedQueue, departedQueue } from "./visits.js";
 import { jobPayments, todayPayments, paymentSettings, dropPayments } from "./payments.js";
 import { openNewReport } from "./newreport.js";
 import { googleButtons } from "./gdocs.js";
@@ -41,6 +41,10 @@ export function todayList(route) {
   add(box, todayLine());      // "3 visits today, 1 done", only on a day that has visits
   const waiting = needsResponse(route, "today");      // clients' reschedule requests still waiting, each a link to the visit
   if (waiting) add(box, h("div", { class: "day" }, waiting));
+  // The office queue (follow-up items 4 and 7): changes the client wasn't told about, and work for people who have left.
+  const untold = notNotifiedQueue(route, "today"), left = departedQueue(route, "today");
+  if (untold) add(box, h("div", { class: "day" }, untold));
+  if (left) add(box, h("div", { class: "day" }, left));
   add(box, todayPayments());  // what the company is still owed, only while payments show (the phones' Home card)
   const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
   const events = recentActivity(7).filter((e) => week || e.at >= midnight.getTime());
@@ -329,7 +333,7 @@ export function jobPage(route) {
 
 // The client link for a job: whether one exists, how often it was opened, and the three things you can do with it.
 function clientLink(j, route) {
-  const box = h("section", { class: "card client-link", "aria-labelledby": "cl-title" }, h("h2", { id: "cl-title" }, icon("link"), "Share with client"));
+  const box = h("section", { class: "card client-link", id: "client-link", tabindex: "-1", "aria-labelledby": "cl-title" }, h("h2", { id: "cl-title" }, icon("link"), "Share with client"));
   const act = async (work, said) => {
     try { await work(); await loadShares(); announce(said); }
     catch (e) {

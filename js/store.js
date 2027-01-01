@@ -325,7 +325,8 @@ export async function saveVisit(id, data, base, remove = false) {
   const saved = (got.saved || []).find((x) => x.kind === "visit" && x.id === id);
   if (remove) dropRecord("visit", id);
   else putRecord({ kind: "visit", id, data, seq: saved ? saved.seq : got.seq || 0, updatedAt: Date.now(), updatedBy: store.user ? store.user.id : "", deleted: false });
-  return { ok: true };
+  // (warnings: what the service found when it saved, such as an overlap with a visit booked a moment ago.)
+  return { ok: true, warnings: (got.warnings || []).filter((w) => w && w.kind === "visit" && w.id === id) };
 }
 
 // ---- Client approval on the report link ----

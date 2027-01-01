@@ -33,6 +33,13 @@ import { notice } from "./photos.js";
 import { LOOKS, FULL_WIDTH, coverFor, coverJson, styleFor, presetChoice } from "./pdf/look.js";
 
 let pv = null;      // the one preview that is open, or null
+// One key per intended email (follow-up item 8): made when a send panel opens and kept across retries, so a retry after the
+// service sent but the reply was lost never emails twice. The addresses and the note are part of it: changing them is a
+// new intended send.
+const sendKeys = new WeakMap();
+const hashOf = (text) => { let x = 5381; for (const c of text) x = ((x * 33) ^ c.codePointAt(0)) >>> 0; return x.toString(36); };
+const openKey = (panel) => { sendKeys.set(panel, crypto.randomUUID()); return panel; };
+const keyFor = (panel, to, note) => `send-${sendKeys.get(panel) || openKey(panel) && sendKeys.get(panel)}-${hashOf(JSON.stringify([to, note || ""]))}`;
 
 export const canSend = (r) => canChange() && !isSubmitted(r);
 export function sendButton(r, route, onSent) {
@@ -115,7 +122,7 @@ async function open(reportId, route, onSent) {
       h("button", { class: "btn btn-text", type: "button", id: "preview-close", onclick: () => { if (!pv || !pv.sending) dialog.close(); } }, icon("close"), "Close"),
       h("h2", { id: "preview-title", text: "Preview" })),
     h("div", { class: "preview-body" }, pagesEl, side));
-  pv = { id: reportId, route, onSent, dialog, pagesEl, side, choice: {}, built: null, missing: 0, look: {}, turn: 0, assets: null, sending: false, markReviewed: false, downloadSends: planState() !== "paid", asking: false };
+  pv = openKey({ id: reportId, route, onSent, dialog, pagesEl, side, choice: {}, built: null, missing: 0, look: {}, turn: 0, assets: null, sending: false, markReviewed: false, downloadSends: planState() !== "paid", asking: false });
   dialog.addEventListener("close", () => {
     const was = pv; pv = null;
     dialog.remove();
@@ -557,7 +564,7 @@ function share() {
     catch (e) { if (signedOut(e)) return; return failed(`The PDF couldn't be uploaded, so nothing was sent and the report is still a draft. ${reason(e)}`); }
     if (how === "email") {
       busy("Sending the email…");
-      try { await api.sendReport(store.teamId, p.id, extra.to, extra.note, new Date(Number(r.data.createdAt) || Date.now()).getTimezoneOffset()); }
+      try { await api.sendReport(store.teamId, p.id, extra.to, extra.note, new Date(Number(r.data.createdAt) || Date.now()).getTimezoneOffset(), keyFor(p, extra.to, extra.note)); }
       catch (e) {
         if (signedOut(e)) return;
         // The service refused because the company requires sign-off (switched on a moment ago): nothing was sent.
@@ -633,7 +640,7 @@ function shareAgain(reportId, route) {
     h("header", { class: "sheet-top" }, h("h2", { id: "share-title", text: "Share report" }),
       h("button", { class: "icon-btn", type: "button", id: "share-close", "aria-label": "Close", title: "Close", onclick: () => { if (!me.sending) d.close(); } }, icon("close"))),
     body);
-  const me = again = { id: reportId, sending: false, close: () => { me.sending = false; d.close(); } };
+  const me = again = openKey({ id: reportId, sending: false, close: () => { me.sending = false; d.close(); } });
   d.addEventListener("cancel", (ev) => { if (me.sending) ev.preventDefault(); });
   d.addEventListener("close", () => {
     d.remove();
@@ -739,7 +746,7 @@ function shareAgain(reportId, route) {
   async function email(list, words) {
     problem = null;
     busy("Sending the email…");
-    try { await api.sendReport(store.teamId, reportId, list, words, new Date(Number(r.data.createdAt) || Date.now()).getTimezoneOffset()); }
+    try { await api.sendReport(store.teamId, reportId, list, words, new Date(Number(r.data.createdAt) || Date.now()).getTimezoneOffset(), keyFor(me, list, words)); }
     catch (e) { if (gone() || signedOut(e)) return; return failed(`The email wasn't sent. ${reason(e)}`, "share-to"); }
     if (gone()) return;
     done(`Email sent to ${list.length === 1 ? list[0] : `${list.length} addresses`}`);

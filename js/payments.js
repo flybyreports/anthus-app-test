@@ -358,21 +358,31 @@ function openRecord(id, route, opener) {
   const note = h("input", { class: "field", id: "pay-note", type: "text", maxlength: String(NOTE_MOST), autocomplete: "off" });
   const save = h("button", { class: "btn btn-filled", type: "submit", id: "pay-save" }, "Save payment");
   const today = localDay();
+  // One payment per open form (follow-up item 8): its id is made now and kept for every retry, so a retry after the
+  // service saved it but the reply was lost records it once (the service keeps a saved payment as it is). A new form is a
+  // new payment. What was first sent stays the payment's record, so a retry sends exactly that.
+  const paymentId = crypto.randomUUID();
+  let first = null;
   add(s.body, h("form", { novalidate: true, id: "pay-record-form", onsubmit: async (ev) => {
     ev.preventDefault();
     if (save.disabled) return;
+    // Already saved by an earlier try whose reply was lost (the page has since heard of it): done, nothing sent again.
+    const saidSaved = () => { s.d.close(); route.redraw(); const v2 = viewOf(id), said = v2 && v2.left > 0 ? `${money(v2.left)} left to pay` : "Paid in full"; notice(said); announce(said); };
+    if (pay.payments.has(paymentId)) return saidSaved();
     const now = viewOf(id);
     if (!now || now.state !== "outstanding") { s.d.close(); return route.redraw(); }
     const cents = parseMoney(amount.input.value);
     if (cents === null || cents <= 0) { say(problem, "Enter the amount you received"); return amount.input.focus(); }
     if (cents > now.left) { say(problem, `That's more than the ${money(now.left)} left to pay`); return amount.input.focus(); }
     say(problem, "");
-    const data = { requestId: id, amountCents: cents, method, receivedOn: today, recordedBy: store.user ? store.user.id : "", createdAt: Date.now() };
+    const data = { requestId: id, amountCents: cents, method, receivedOn: today, recordedBy: store.user ? store.user.id : "", createdAt: first ? first.createdAt : Date.now() };
     const words = take(oneLine(note.value), NOTE_MOST);
     if (words) data.note = words;
+    first = first || data;
     save.disabled = true; s.setBusy(true);
-    const ok = await sendRecords([{ kind: "payment", id: crypto.randomUUID(), data }], now.request.data.what, now.left, route);
+    const ok = await sendRecords([{ kind: "payment", id: paymentId, data }], now.request.data.what, now.left, route);
     s.setBusy(false); save.disabled = false;
+    if (!ok && pay.payments.has(paymentId)) return saidSaved();      // (the service already had it: this form's payment is saved)
     if (!ok) return;
     const left = now.left - cents;
     s.d.close(); route.redraw();

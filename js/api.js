@@ -7,7 +7,8 @@ export class Problem extends Error {
   // kind: "signedout" | "offline" | "forbidden" | "missing" | "refused" | "server"
   // code: the service's own name for a refusal the page handles specially ("signoff_required", "already_approved",
   //       the payment codes such as "plan_required" or "payments_blocked"), or "".
-  constructor(kind, message, code = "") { super(message); this.kind = kind; this.code = code; }
+  // data: the service's whole answer to a refusal (for the extra fields some carry, such as proposeInstead).
+  constructor(kind, message, code = "", data = null) { super(message); this.kind = kind; this.code = code; this.data = data; }
 }
 
 const SENTENCES = {
@@ -45,7 +46,7 @@ async function send(method, path, body, raw, file) {
   if (reply.status === 403) throw new Problem("forbidden", said || SENTENCES.forbidden, code);
   if (reply.status === 404) throw new Problem("missing", SENTENCES.missing, code);
   if (reply.status >= 500) throw new Problem("server", signingIn && said ? said : SENTENCES.server);
-  throw new Problem("refused", said || SENTENCES.server, code);
+  throw new Problem("refused", said || SENTENCES.server, code, told);
 }
 
 const localZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined; } catch { return undefined; } };
@@ -93,7 +94,9 @@ export const api = {
   removeFile: (team, name) => send("DELETE", `/teams/${team}/files/${encodeURIComponent(name)}`),
   // Emails a report's PDF (already uploaded as report-{id}.pdf) to the client. Replies go to the person signed in.
   // `tzOffset` is how far this computer's clock is from UTC, so the date in the email is the date printed on the PDF.
-  sendReport: (team, reportId, to, note, tzOffset) => send("POST", `/teams/${team}/reports/${encodeURIComponent(reportId)}/send`, { to, note, tzOffset }),
+  // `key` (follow-up item 8): one per intended send, made when the send sheet opens and kept for every retry of it, so a
+  // retry after a lost reply never emails twice (the service answers the first send again, replayed: true).
+  sendReport: (team, reportId, to, note, tzOffset, key) => send("POST", `/teams/${team}/reports/${encodeURIComponent(reportId)}/send`, { to, note, tzOffset, ...(key ? { key } : {}) }),
   // ---- Team admin (the service's team.js and its member routes). Most replies are the same as `me`. ----
   // Inviting an address that already has an account adds that person straight away; asking again for an address
   // already invited sends the email again (and changes the role). A plan that is full is refused with a sentence.
@@ -115,6 +118,9 @@ export const api = {
   // Answers one (not viewers): { action: "accept" | "propose" | "decline", day?, window?, time?, note? }. Accept moves the
   // visit on the service (it arrives with the next pull); the client is emailed either way.
   answerRequest: (team, id, body) => send("POST", `/teams/${team}/appointment-requests/${encodeURIComponent(id)}`, body),
+  // "Mark as told" (follow-up item 4): someone here told the client about a change the service couldn't email. Recorded
+  // with who and when; never an email. The answer carries the visit as stored now: { ok, already, visit }.
+  clientTold: (team, visitId) => send("POST", `/teams/${team}/visits/${encodeURIComponent(visitId)}/client-told`, {}),
   hasFile: async (team, name) => {
     try { await send("HEAD", `/teams/${team}/files/${encodeURIComponent(name)}`, undefined, true); return true; }
     catch (e) { if (e.kind === "missing") return false; throw e; }
