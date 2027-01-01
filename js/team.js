@@ -353,6 +353,14 @@ function savingLine(st, id) {
   return h("span", { class: "style-note setting-saving", id, role: "status" });
 }
 
+// A save that failed offers the same change again (owner's review, 1 Jan 2027): the switch is back at its real value, the
+// note says what went wrong, and "Try again" sends what was wanted (`st.want`) through the switch's own save.
+const retrySwitch = (st, switchId, id) => typeof st.want === "boolean" && h("button", { class: "btn btn-text", type: "button", id, onclick: () => {
+  const sw = document.getElementById(switchId);
+  if (!sw || sw.disabled) return;
+  sw.checked = st.want; sw.dispatchEvent(new Event("change"));
+} }, "Try again");
+
 // ---------------------------------------------------------------- "Editors can delete job content"
 // Renamed (owner, 31 Dec 2026; was "Editors can delete photos and reports"): the same setting, the same behavior.
 const DELETE_NAME = "Editors can delete job content", DELETE_MEANS = "When off, only admins can delete jobs, visits, photos and videos, reports, scanned docs and edited copies. Editors can still change what's in a report.";
@@ -368,7 +376,7 @@ export function deleteSetting(t, route) {
   }
   const input = h("input", { type: "checkbox", role: "switch", id: "delete-switch", checked: on, disabled: del.saving, "aria-describedby": "delete-means", onchange: async (ev) => {
     const want = ev.target.checked, teamId = t.id;
-    del.saving = true; del.problem = ""; ev.target.disabled = true; route.redraw("delete-switch");
+    del.saving = true; del.problem = ""; del.want = want; ev.target.disabled = true; route.redraw("delete-switch");
     try {
       const got = await api.setTeamSettings(teamId, { editorsCanDelete: want });
       const now = got && got.settings && got.settings.editorsCanDelete;
@@ -388,7 +396,7 @@ export function deleteSetting(t, route) {
   } });
   return add(document.createDocumentFragment(),
     h("label", { class: "switch", for: "delete-switch" }, words(savingLine(del, "delete-saving")), input, h("span", { class: "switch-track", "aria-hidden": "true" })),
-    del.problem && h("p", { class: "note note-warn team-note", role: "alert", id: "delete-problem" }, icon("warn"), del.problem));
+    del.problem && h("p", { class: "note note-warn team-note", role: "alert", id: "delete-problem" }, icon("warn"), h("span", { text: del.problem }), retrySwitch(del, "delete-switch", "delete-retry")));
 }
 
 // ---------------------------------------------------------------- "Share the technician's first name and photo with clients"
@@ -396,7 +404,8 @@ export function deleteSetting(t, route) {
 // show about who is coming. A team admin turns it on; everyone else sees whether it is on. The photo is the person's
 // profile photo, set in the app on their phone (this page does not upload one).
 // What clients see, exactly (owner's review, 31 Dec 2026; checked against the service's appointments.js cardFor).
-const TECH_NAME = "Share the technician's first name and photo with clients", TECH_MEANS = "Clients see who is coming on their job link: the first name and profile photo (or first initial, with no photo) of the person assigned to their next confirmed visit. It updates if the visit is reassigned or canceled. Contact details and location are never shown.";
+// (Owner's copy, 1 Jan 2027. Off by default.)
+const TECH_NAME = "Share the technician's first name and photo with clients", TECH_MEANS = "Show clients the first name and photo of the technician assigned to their next confirmed visit. If there's no photo, show an initial instead. Contact details and location are never shared.";
 const tech = { saving: false, problem: "", team: "", savedAt: 0 };
 export const knowsShareTech = (t = team()) => knowsTeamSettings(t) && typeof t.teamSettings.shareTechWithClients === "boolean";
 export function shareTechSetting(t, route) {
@@ -410,7 +419,7 @@ export function shareTechSetting(t, route) {
   }
   const input = h("input", { type: "checkbox", role: "switch", id: "tech-switch", checked: on, disabled: tech.saving, "aria-describedby": "tech-means", onchange: async (ev) => {
     const want = ev.target.checked, teamId = t.id;
-    tech.saving = true; tech.problem = ""; ev.target.disabled = true; route.redraw("tech-switch");
+    tech.saving = true; tech.problem = ""; tech.want = want; ev.target.disabled = true; route.redraw("tech-switch");
     try {
       const got = await api.setTeamSettings(teamId, { shareTechWithClients: want });
       const now = got && got.settings && got.settings.shareTechWithClients;
@@ -430,7 +439,7 @@ export function shareTechSetting(t, route) {
   } });
   return add(document.createDocumentFragment(),
     h("label", { class: "switch team-note", for: "tech-switch" }, words(savingLine(tech, "tech-saving")), input, h("span", { class: "switch-track", "aria-hidden": "true" })),
-    tech.problem && h("p", { class: "note note-warn team-note", role: "alert", id: "tech-problem" }, icon("warn"), tech.problem));
+    tech.problem && h("p", { class: "note note-warn team-note", role: "alert", id: "tech-problem" }, icon("warn"), h("span", { text: tech.problem }), retrySwitch(tech, "tech-switch", "tech-retry")));
 }
 
 // ---------------------------------------------------------------- "Contact details on reports" (the report footer)
@@ -455,7 +464,7 @@ export function footerSetting(t, route) {
   const draft = foot.draft || (foot.draft = { phone: f.phone || "", email: f.email || "", website: f.website || "" });
   const save = async (fields, focusId, said) => {
     const teamId = t.id;
-    foot.saving = true; foot.problem = "";
+    foot.saving = true; foot.problem = ""; foot.again = () => save(fields, focusId, said);
     route.redraw(focusId);
     try {
       const got = await api.setTeamSettings(teamId, { reportFooter: fields });
@@ -492,7 +501,8 @@ export function footerSetting(t, route) {
   return add(document.createDocumentFragment(),
     h("label", { class: "switch", for: "footer-switch" }, words(savingLine(foot, "footer-saving")), input, h("span", { class: "switch-track", "aria-hidden": "true" })),
     form,
-    foot.problem && h("p", { class: "note note-warn team-note", role: "alert", id: "footer-problem" }, icon("warn"), foot.problem));
+    foot.problem && h("p", { class: "note note-warn team-note", role: "alert", id: "footer-problem" }, icon("warn"), h("span", { text: foot.problem }),
+      foot.again && h("button", { class: "btn btn-text", type: "button", id: "footer-retry", onclick: () => { if (!foot.saving) foot.again(); } }, "Try again")));
 }
 
 // ---------------------------------------------------------------- Activity

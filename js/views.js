@@ -242,7 +242,7 @@ function signoffSetting(t, route) {
   }
   const input = h("input", { type: "checkbox", role: "switch", id: "signoff-switch", checked: on, disabled: setting.saving, "aria-describedby": "signoff-means", onchange: async (ev) => {
     const want = ev.target.checked, teamId = t.id;
-    setting.saving = true; setting.problem = "";
+    setting.saving = true; setting.problem = ""; setting.want = want;
     ev.target.disabled = true;
     try {
       const me = await api.setSignoff(teamId, want);
@@ -265,7 +265,12 @@ function signoffSetting(t, route) {
     if (store.teamId === teamId) route.redraw("signoff-switch");
   } });
   return add(box, h("label", { class: "switch", for: "signoff-switch" }, words(), input, h("span", { class: "switch-track", "aria-hidden": "true" })),
-    setting.problem && h("p", { class: "note note-warn team-note", role: "alert", id: "signoff-problem" }, icon("warn"), setting.problem));
+    setting.problem && h("p", { class: "note note-warn team-note", role: "alert", id: "signoff-problem" }, icon("warn"), h("span", { text: setting.problem }),
+      // The same change again (owner's review, 1 Jan 2027): the switch is back at its real value until it is saved.
+      typeof setting.want === "boolean" && h("button", { class: "btn btn-text", type: "button", id: "signoff-retry", onclick: () => {
+        const sw = document.getElementById("signoff-switch");
+        if (sw && !sw.disabled) { sw.checked = setting.want; sw.dispatchEvent(new Event("change")); }
+      } }, "Try again")));
 }
 export const initials = (s) => String(s || "?").split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("") || "?";
 

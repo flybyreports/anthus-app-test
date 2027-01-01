@@ -3,7 +3,7 @@
 // Admins and editors assign and change; viewers look.
 // The record is the Android app's (see store.js), so a visit made here is the same thing as one made on a phone.
 
-import { store, team, canChange, personName, job, allJobs, visit, visitsOf, allVisits, visitDone, visitReports, visitTime, visitWindow, visitCanceled, visitPeople, saveVisit, canDeleteWork,
+import { pull, store, team, canChange, personName, job, allJobs, visit, visitsOf, allVisits, visitDone, visitReports, visitTime, visitWindow, visitCanceled, visitPeople, saveVisit, canDeleteWork,
   localDay, dayDate, addDays, VISIT_REPORTS, NOTE_MAX, reportLabel, sameReport } from "./store.js";
 import { api } from "./api.js";
 import { h, add, icon, date, count, announce } from "./dom.js";
@@ -53,15 +53,15 @@ const arrivalWord = (v) => timeLabel(v) || WINDOW_SHORT[visitWindow(v)] || "";
 
 // "Arrival": Exact time (the browser's own time field), Morning, Afternoon or Any time, as a group of chips that wrap.
 // `start` is { time: "HH:mm" | "", window: "morning" | "afternoon" | "" }. read() gives { time, window } or { problem }.
-function arrivalPicker(prefix, start) {
+function arrivalPicker(prefix, start, changed = () => {}) {
   let kind = start.time ? "exact" : WINDOW_SHORT[start.window] ? start.window : "any";
-  const timeField = h("input", { class: "field", id: `${prefix}-time`, type: "time", value: start.time || "" });
+  const timeField = h("input", { class: "field", id: `${prefix}-time`, type: "time", value: start.time || "", oninput: () => changed(), onchange: () => changed() });
   const timeBox = h("div", { class: "search arrival-time" }, h("label", { for: `${prefix}-time`, text: "Time" }), timeField);
   const hours = h("p", { class: "style-note arrival-hours", id: `${prefix}-hours` });
   const chips = [["exact", "Exact time"], ["morning", "Morning"], ["afternoon", "Afternoon"], ["any", "Any time"]].map(([k, label]) =>
     h("label", { class: "arrival-chip", for: `${prefix}-arrival-${k}` },
       h("input", { type: "radio", name: `${prefix}-arrival`, value: k, id: `${prefix}-arrival-${k}`, checked: k === kind,
-        onchange: () => { kind = k; if (k === "exact" && !timeField.value) timeField.value = "09:00"; paint(); } }),
+        onchange: () => { kind = k; if (k === "exact" && !timeField.value) timeField.value = "09:00"; paint(); changed(); } }),
       icon("check", "arrival-check"), h("span", { text: label })));
   function paint() {
     timeBox.hidden = kind !== "exact";
@@ -73,12 +73,41 @@ function arrivalPicker(prefix, start) {
   const el = h("fieldset", { class: "choices arrival", id: `${prefix}-arrival` }, h("legend", { text: "Arrival" }),
     h("div", { class: "arrival-chips" }, chips), hours, timeBox);
   return { el, timeField,
+    // The exact time as it stands ("HH:mm"), or "" while a window or Any time is chosen (or the time isn't finished).
+    exact: () => (kind === "exact" ? /^([01]\d|2[0-3]):[0-5]\d/.exec(timeField.value)?.[0] || "" : ""),
     read() {
       if (kind !== "exact") return { time: "", window: kind === "any" ? "" : kind };
       const at = /^([01]\d|2[0-3]):[0-5]\d/.exec(timeField.value)?.[0] || "";
       if (timeField.validity.badInput || !at) return { problem: "Finish the time, or choose Morning, Afternoon or Any time." };
       return { time: at, window: "" };
     } };
+}
+
+// ---------------------------------------------------------------- One person, one exact time (owner, 1 Jan 2027)
+// The service's rule (appointments.js clashFor), said here before anything is sent: the same person can't have two open
+// visits (not canceled, not done) at the same exact time on a day (refused); two exact times less than 60 minutes apart
+// are a potential overlap (a warning, and it goes ahead). Morning, Afternoon and Any time never clash, nor do two people.
+const minutesOf = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+export function clashOf(visitId, personId, day, time) {
+  if (!time || !personId || !dayDate(day)) return null;
+  let near = null;
+  for (const o of allVisits()) {
+    const t = visitTime(o);
+    if (o.id === visitId || o.data.assigneeID !== personId || o.data.day !== day || visitDone(o) || visitCanceled(o) || !t) continue;
+    const gap = Math.abs(minutesOf(t) - minutesOf(time));
+    if (gap >= 60) continue;
+    const hit = { kind: gap === 0 ? "clash" : "overlap", time: clock(t), name: who(o.data) };
+    if (gap === 0) return hit;
+    near = near || hit;
+  }
+  return near;
+}
+const CLASH = (hit) => `${hit.name} already has a visit at ${hit.time} that day. Choose another time.`;
+const OVERLAP = (hit) => `Potential overlap: ${hit.name} has another visit at ${hit.time} that day.`;
+// The warning line of a form: shown while the time chosen is less than an hour from another visit of that person.
+function overlapNote(id) {
+  const el = h("p", { class: "note note-warn visit-overlap", id, role: "status", hidden: true });
+  return { el, show(hit) { el.hidden = !(hit && hit.kind === "overlap"); el.textContent = ""; if (!el.hidden) add(el, icon("warn"), h("span", { text: OVERLAP(hit) })); } };
 }
 
 // ---------------------------------------------------------------- Saving
@@ -167,7 +196,10 @@ const stateWords = (v) => (visitDone(v) ? "Done" : isLate(v) ? "Not done yet" : 
 // `onJob`: the list is on the job's own page, so the row leads with the person and the day instead of the job.
 function row(v, route, onJob) {
   if (visitCanceled(v)) return canceledRow(v, route, onJob);
-  const d = v.data, j = job(d.jobID), done = visitDone(v), late = isLate(v), reports = reportsOf(d), can = canChange(), busy = vui.busy === v.id;
+  const d = v.data, j = job(d.jobID), done = visitDone(v), late = isLate(v), reports = reportsOf(d), can = canChange();
+  // While an answer to this visit's request is on its way (accept, decline or propose), the visit itself can't be changed,
+  // marked done or removed either: nothing may land on top of the answer.
+  const busy = vui.busy === v.id || answering(v);
   const title = `visit-title-${v.id}`;
   // On a job's page the arrival is always said ("Any time" too, as the phones' job screen); on the Visits page only
   // when there is one (as the phones' visit lists).
@@ -190,21 +222,22 @@ function row(v, route, onJob) {
     requestCard(v, route));
   if (!can) return li;
   if (vui.confirm === v.id && canDeleteWork()) return add(li, removeConfirm(v, route, onJob));
-  const press = (fields, said, focus) => (ev) => { if (vui.busy) return; ev.currentTarget.disabled = true; send(v.id, { fields }, v.seq || 0, route, said, focus); };
+  const press = (fields, said, focus) => (ev) => { if (vui.busy || answering(v)) return; ev.currentTarget.disabled = true; send(v.id, { fields }, v.seq || 0, route, said, focus); };
   return add(li, h("div", { class: "visit-actions" },
     done ? h("button", { class: "btn btn-text", type: "button", id: `visit-undo-${v.id}`, disabled: busy, "aria-describedby": title, onclick: press({ doneAt: null }, "Marked not done.", `visit-done-${v.id}`) }, "Mark not done")
       : h("button", { class: "btn btn-outline", type: "button", id: `visit-done-${v.id}`, disabled: busy, "aria-describedby": title, onclick: press({ doneAt: Date.now() }, "Marked done.", `visit-undo-${v.id}`) }, icon("check"), "Mark done"),
-    h("button", { class: "btn btn-text", type: "button", id: `visit-change-${v.id}`, disabled: busy, "aria-describedby": title, onclick: () => openForm({ visitId: v.id, route, opener: `visit-change-${v.id}`, fromVisits: !onJob }) }, "Change"),
+    h("button", { class: "btn btn-text", type: "button", id: `visit-change-${v.id}`, disabled: busy, "aria-describedby": title, onclick: () => { if (!answering(v)) openForm({ visitId: v.id, route, opener: `visit-change-${v.id}`, fromVisits: !onJob }); } }, "Change"),
     // (Not offered to an editor while a team admin has made deleting admin-only: see "Editors can delete" on the Team page.)
     removeButton(v, route, title, busy)));
 }
-const removeButton = (v, route, title, busy) => canDeleteWork() && h("button", { class: "btn btn-text", type: "button", id: `visit-remove-${v.id}`, disabled: busy, "aria-describedby": title, onclick: () => { vui.confirm = v.id; route.redraw(`visit-remove-no-${v.id}`); } }, "Remove");
+const removeButton = (v, route, title, busy) => canDeleteWork() && h("button", { class: "btn btn-text", type: "button", id: `visit-remove-${v.id}`, disabled: busy, "aria-describedby": title, onclick: () => { if (answering(v)) return; vui.confirm = v.id; route.redraw(`visit-remove-no-${v.id}`); } }, "Remove");
 function removeConfirm(v, route, onJob) {
-  const d = v.data, j = job(d.jobID), busy = vui.busy === v.id;
+  const d = v.data, j = job(d.jobID), busy = vui.busy === v.id || answering(v);
   return h("div", { class: "confirm visit-confirm", role: "group", "aria-label": "Remove this visit?" },
     h("p", {}, h("strong", { text: "Remove this visit? " }), `${who(d)}'s visit to ${jobName(j)} (${dayLabel(d.day)}) will be removed for everyone on your team.`),
     h("div", { class: "actions" },
       h("button", { class: "btn btn-danger", type: "button", id: `visit-remove-yes-${v.id}`, disabled: busy, onclick: (ev) => {
+        if (answering(v)) return;
         ev.currentTarget.disabled = true;
         send(v.id, { remove: true }, v.seq || 0, route, "The visit was removed.", onJob ? "job-visit-assign" : "visits-assign");
       } }, "Remove"),
@@ -240,8 +273,12 @@ function canceledRow(v, route, onJob) {
 // Owner's review (31 Dec 2026): the visit's own time ("Current visit") stays on the row, the request is its own card with
 // the three decisions in view, and a proposal sent from here shows as "Awaiting client confirmation" until the visit is
 // moved to that time.
-const reqs = { team: "", at: 0, loading: false, pending: new Map(), proposed: new Map(), sending: new Map() };
-const fresh = () => ({ team: store.teamId, at: 0, loading: false, pending: new Map(), proposed: new Map(), sending: new Map() });
+// `sending`: request id -> the answer on its way. `failed`: request id -> { action, told } for an answer that didn't go
+// (the card says so and offers Try again). `moved`: the newest client accept seen (`seen`: the list was read once), so a
+// client's own accept, which moves the visit on the service, brings the visit in with the list.
+const reqs = { team: "", at: 0, loading: false, pending: new Map(), proposed: new Map(), sending: new Map(), failed: new Map(), moved: 0, seen: false };
+const fresh = () => ({ team: store.teamId, at: 0, loading: false, pending: new Map(), proposed: new Map(), sending: new Map(), failed: new Map(), moved: 0, seen: false });
+const answering = (v) => { const r = reqs.pending.get(String(v.id).toLowerCase()); return !!(r && reqs.sending.has(r.id)); };
 const REQ_WORDS = {
   accept: "Visit moved. The client gets an email.",
   decline: "Request declined. The client gets an email.",
@@ -266,21 +303,33 @@ function ensureRequests(route) {
     if (!got || store.teamId !== teamId) return;
     const before = requestsKey();
     const list = Array.isArray(got.requests) ? got.requests : [];
+    // A client accepted a proposal on their link since the last look: the service moved the visit, so the visits are
+    // read again first and the card, the count and the visit's new time are drawn together.
+    const moved = Math.max(0, ...list.map((r) => (r && r.acceptedBy === "client" ? Number(r.clientAcceptedAt) || 0 : 0)));
+    const clientAccepted = reqs.seen && moved > reqs.moved;
+    reqs.moved = Math.max(reqs.moved, moved); reqs.seen = true;
+    // (An answer on its way keeps its card until it lands.)
+    const keep = [...reqs.pending.entries()].filter(([, r]) => reqs.sending.has(r.id));
     reqs.pending = pendingByVisit(list);
+    for (const [k, r] of keep) reqs.pending.set(k, r);
     reqs.proposed = proposedByVisit(list);
+    for (const id of [...reqs.failed.keys()]) if (![...reqs.pending.values()].some((r) => r.id === id)) reqs.failed.delete(id);
+    if (clientAccepted) { try { await pull(); } catch { /* the next pull brings it */ } if (store.teamId === teamId) route.redraw(); return; }
     if (requestsKey() !== before) route.redraw();
   }, 0);
 }
-const requestsKey = () => JSON.stringify([[...reqs.pending.values()].map((r) => r.id), [...reqs.proposed.values()].map((r) => r.id)]);
+const requestsKey = () => JSON.stringify([[...reqs.pending.values()].map((r) => r.id + (r.tried || "")), [...reqs.proposed.values()].map((r) => r.id)]);
 const newestFirst = (list) => [...list].sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
 const oneWindow = (w) => (["morning", "afternoon", "any"].includes(w) ? w : "any");
 // The pending request for each visit (by its id, lower case): the newest, should there be two.
 function pendingByVisit(list) {
   const out = new Map();
   for (const r of newestFirst(list)) {
-    if (!r || r.status !== "pending" || typeof r.id !== "string" || typeof r.visitId !== "string" || !dayDate(r.day)) continue;
+    if (!r || r.status !== "pending" || r.actionable === false || typeof r.id !== "string" || typeof r.visitId !== "string" || !dayDate(r.day)) continue;
     const k = r.visitId.toLowerCase();
-    if (!out.has(k)) out.set(k, { ...r, window: oneWindow(r.window), note: String(r.note || "").trim() });
+    const c = r.proposalConflict && dayDate(r.proposalConflict.day) ? r.proposalConflict : null;
+    if (!out.has(k)) out.set(k, { ...r, window: oneWindow(r.window), note: String(r.note || "").trim(),
+      tried: c ? whenLong(c.day, /^([01]\d|2[0-3]):[0-5]\d$/.test(c.time || "") ? c.time : "", oneWindow(c.window)) : "" });
   }
   return out;
 }
@@ -323,14 +372,19 @@ const askedText = (r) => whenLong(r.day, "", r.window);
 function requestCard(v, route) {
   const r = requestFor(v);
   if (!r) return awaitingCard(v);
-  const doing = reqs.sending.get(r.id), busy = !!doing;
+  const doing = reqs.sending.get(r.id), busy = !!doing || vui.busy === v.id, failed = doing ? null : reqs.failed.get(r.id);
   const card = h("div", { class: "visit-request", id: `visit-request-${v.id}`, role: "group", "aria-labelledby": `visit-request-title-${v.id}`, "aria-busy": busy ? "true" : null },
     icon("reschedule", "visit-request-icon"),
     h("div", { class: "visit-request-words" },
       h("h3", { class: "visit-request-title", id: `visit-request-title-${v.id}`, text: "Reschedule requested" }),
       h("p", { class: "visit-request-line", id: `visit-request-line-${v.id}`, text: askedText(r) }),
-      r.note && h("p", { class: "visit-request-note", id: `visit-request-note-${v.id}`, text: `“${r.note}”` })));
+      r.note && h("p", { class: "visit-request-note", id: `visit-request-note-${v.id}`, text: `“${r.note}”` }),
+      // The client pressed Accept on a time proposed from here, but the person had another visit by then: it is back to answer.
+      r.tried && h("p", { class: "visit-request-hint", id: `visit-request-tried-${v.id}`, text: `The client tried to accept ${r.tried}, but that time is no longer free. The visit hasn't moved. Propose another time.` })));
   if (!canChange()) return card;
+  // An answer that didn't go: the three decisions are back, with what went wrong and the same answer to try again.
+  if (failed) add(card, h("p", { class: "error visit-request-problem", role: "alert", id: `visit-request-problem-${v.id}` }, icon("close"), h("span", { text: failed.told }),
+    h("button", { class: "btn btn-text", type: "button", id: `visit-request-retry-${v.id}`, onclick: () => decide(v, r, failed.action, {}, route) }, "Try again")));
   const label = (action, words) => (doing === action ? SENDING[action] : words);
   return add(card, h("div", { class: "visit-request-actions" },
     h("button", { class: "btn btn-filled", type: "button", id: `visit-request-accept-${v.id}`, disabled: busy, "aria-describedby": `visit-request-line-${v.id}`,
@@ -341,7 +395,8 @@ function requestCard(v, route) {
       onclick: () => decide(v, r, "decline", {}, route) }, label("decline", "Decline request"))));
 }
 // After Propose another time: the same card, saying what was sent and that the current visit stays until the client
-// agrees. Nothing to press: when the client confirms, the visit is changed to that time (Change), and this goes.
+// agrees. Nothing to press: the client accepts on their link, the service moves the visit, and this goes.
+export const AWAITING = "The current visit stays scheduled until the client accepts. When the client accepts, the visit will update automatically.";
 function awaitingCard(v) {
   const p = proposalFor(v);
   if (!p) return null;
@@ -351,7 +406,7 @@ function awaitingCard(v) {
       h("h3", { class: "visit-request-title", id: `visit-awaiting-title-${v.id}`, text: "Awaiting client confirmation" }),
       h("p", { class: "visit-request-line", id: `visit-awaiting-line-${v.id}`, text: `Proposed: ${whenLong(p.answer.day, p.answer.time, p.answer.window)}` }),
       p.answer.note && h("p", { class: "visit-request-note", id: `visit-awaiting-note-${v.id}`, text: `Your note: “${p.answer.note}”` }),
-      h("p", { class: "visit-request-hint", text: "The current visit stays scheduled until the client accepts. When they confirm, change the visit to this time." })));
+      h("p", { class: "visit-request-hint", id: `visit-awaiting-hint-${v.id}`, text: AWAITING })));
 }
 
 // Sends an answer. Returns "" when it went, "failed" when signed out, or the words saying why not. Those words are shown
@@ -359,10 +414,13 @@ function awaitingCard(v) {
 async function decide(v, r, action, extra, route, inDialog = false) {
   if (reqs.sending.has(r.id)) return "failed";
   const teamId = store.teamId, key = String(r.visitId).toLowerCase();
-  reqs.sending.set(r.id, action); route.redraw(document.activeElement && document.activeElement.id);
+  reqs.sending.set(r.id, action); reqs.failed.delete(r.id); route.redraw(document.activeElement && document.activeElement.id);
   let told = "", got = null;
   try {
     got = await api.answerRequest(teamId, r.id, { action, ...extra });
+    // Accepted: the service moved the visit. It is read here before the card goes, so the visit's new time, the card
+    // and the Needs response count all change in one drawing.
+    if (action === "accept" && store.teamId === teamId) { try { await pull(); } catch { /* the next pull brings it */ } }
     reqs.pending.delete(key);
     // A proposal shows as awaiting the client at once (the service keeps it as "proposed").
     if (action === "propose" && got && got.request && got.request.status === "proposed") {
@@ -375,18 +433,23 @@ async function decide(v, r, action, extra, route, inDialog = false) {
     if (e && ["already_decided", "visit_gone", "unknown_request"].includes(e.code)) { reqs.pending.delete(key); reqs.at = 0; told = e.code === "already_decided" ? REQ_WORDS.already : e.message; }
     else told = e && e.kind === "offline" ? REQ_WORDS.offline : (e && e.message) || REQ_WORDS.offline;
   }
+  reqs.at = 0;      // the list is read again after every answer, so the count and the cards are the service's own
   reqs.sending.delete(r.id);
   if (store.teamId !== teamId) return told || "failed";
   const change = document.getElementById(`visit-change-${v.id}`) ? `visit-change-${v.id}` : "";
   if (told) {
+    // Still there to answer: the card says what went wrong and offers the same answer again (the Propose dialog says it
+    // itself, and its Send to client button is the retry).
+    if (requestFor(v) && action !== "propose") reqs.failed.set(r.id, { action, told });
     if (!inDialog || !requestFor(v)) { notice(told); announce(told); }
-    route.redraw(requestFor(v) ? `visit-request-accept-${v.id}` : change);
-    if (reqs.at === 0) ensureRequests(route);
+    route.redraw(reqs.failed.has(r.id) ? `visit-request-retry-${v.id}` : requestFor(v) ? `visit-request-accept-${v.id}` : change);
+    ensureRequests(route);
     return told;
   }
-  notice(REQ_WORDS[action]); announce(REQ_WORDS[action]);
+  const said = got && got.warning && got.warning.message ? `${REQ_WORDS[action]} ${got.warning.message}` : REQ_WORDS[action];
+  notice(said); announce(said);
   route.redraw(change);
-  if (action === "accept") route.sync();      // the visit moved on the service: it shows here with the next pull, asked for now
+  ensureRequests(route);
   return "";
 }
 
@@ -401,7 +464,7 @@ export function needsResponse(route, where) {
   const id = `${where}-needs-response`, n = waiting.length;
   return h("section", { class: "block needs-response", id, "aria-labelledby": `${id}-h` },
     h("h2", { id: `${id}-h` }, "Needs response ", h("span", { class: "muted", id: `${id}-count`, text: `(${n})` })),
-    h("p", { class: "muted", text: n === 1 ? "A client asked to move a visit." : `${n} clients asked to move a visit.` }),
+    h("p", { class: "muted", id: `${id}-summary`, text: n === 1 ? "1 visit request needs a response." : `${n} visit requests need a response.` }),
     h("div", { class: "items items-card" }, waiting.map(([v, r]) => {
       const j = job(v.data.jobID);
       return h("a", { class: "item needs-response-item", id: `${where}-nr-${v.id}`, href: `#/${where === "today" ? "today" : "jobs"}/job/${v.data.jobID}`, onclick: () => { vui.jump = v.id; } },
@@ -421,7 +484,12 @@ function openPropose(v, r, route) {
   const err = h("p", { class: "error", role: "alert", id: "propose-problem", hidden: true });
   const say = (text) => { err.hidden = !text; err.textContent = ""; if (text) add(err, icon("close"), text); };
   const dayField = h("input", { class: "field", id: "propose-day", type: "date", required: true, min: today, value: start });
-  const arrival = arrivalPicker("propose", { time: "", window: r.window === "any" ? "" : r.window });
+  // The proposed time against the assigned person's other visits: the same exact time can't be sent; less than an hour
+  // from one is said here first, and can still be sent.
+  const overlap = overlapNote("propose-overlap");
+  const paintClash = () => { say(""); overlap.show(clashOf(v.id, v.data.assigneeID, dayField.value, arrival.exact())); };
+  dayField.addEventListener("input", paintClash); dayField.addEventListener("change", paintClash);
+  const arrival = arrivalPicker("propose", { time: "", window: r.window === "any" ? "" : r.window }, paintClash);
   const note = h("textarea", { class: "field", id: "propose-note", rows: "3", maxlength: "500" });
   const submit = h("button", { class: "btn btn-filled", type: "submit", id: "propose-send" }, "Send to client");
   let working = false;
@@ -433,6 +501,8 @@ function openPropose(v, r, route) {
     if (day < today) { say("Choose a day from today on."); return dayField.focus(); }
     const a = arrival.read();
     if (a.problem) { say(a.problem); return arrival.timeField.focus(); }
+    const hit = clashOf(v.id, v.data.assigneeID, day, a.time);
+    if (hit && hit.kind === "clash") { say(CLASH(hit)); return arrival.timeField.focus(); }
     const extra = { day, ...(a.time ? { time: a.time } : { window: a.window || "any" }) };
     const words = note.value.trim().slice(0, 500);
     if (words) extra.note = words;
@@ -448,7 +518,7 @@ function openPropose(v, r, route) {
         h("div", {}, h("dt", { text: "Current visit" }), h("dd", { id: "propose-current", text: currentLine(v) })),
         h("div", {}, h("dt", { text: "Client asked for" }), h("dd", { id: "propose-asked", text: askedText(r) }))),
       h("div", { class: "search" }, h("label", { for: "propose-day", text: "Proposed date" }), dayField),
-      arrival.el,
+      arrival.el, overlap.el,
       h("div", { class: "search" }, h("label", { for: "propose-note", text: "Note to the client (optional)" }), note)),
     h("div", { class: "sheet-foot" },
       err,
@@ -595,6 +665,7 @@ function openForm({ jobId = "", visitId = "", route, opener = "", fromVisits = f
   const earliest = !old ? "" : dayDate(old.day) && old.day < today ? old.day : today;
   const chosen = new Set(options.filter((o) => stored.some((r) => sameReport(o.write, r))).map((o) => o.write));
 
+  let paintClash = () => {};      // (set once the arrival choice is made, below)
   const err = h("p", { class: "error", role: "alert", id: "visit-problem", hidden: true });
   const say = (text) => { err.hidden = !text; err.textContent = ""; if (text) add(err, icon("close"), text); };
   const jobField = !fixedJob && h("select", { class: "field", id: "visit-job", required: true },
@@ -603,13 +674,19 @@ function openForm({ jobId = "", visitId = "", route, opener = "", fromVisits = f
   const quick = [["today", "Today", () => today], ["tomorrow", "Tomorrow", () => addDays(today, 1)], ["other", "Another day", null]].map(([key, label, pick]) =>
     h("button", { class: "seg", type: "button", id: `visit-day-${key}`, onclick: () => { if (pick) { day = pick(); dateField.value = day; paintDay(); } else { dateField.focus(); try { dateField.showPicker(); } catch { /* the field is in focus; typing a date works */ } } } }, icon("check", "seg-check"), label));
   function paintDay() {
+    paintClash();
     const which = day === today ? 0 : day === addDays(today, 1) ? 1 : 2;
     quick.forEach((b, i) => { b.classList.toggle("is-on", i === which); b.setAttribute("aria-pressed", i === which ? "true" : "false"); });
   }
   paintDay();
   // Arrival (Phase 4): an exact time (the browser's own time field), Morning, Afternoon or Any time (the default).
   const oldTime = old ? visitTime(was) : "", oldWindow = old ? visitWindow(was) : "";
-  const arrival = arrivalPicker("visit", { time: oldTime, window: oldWindow });
+  // One person, one exact time: checked for a new visit, and for one whose person, day or time is being changed (a visit
+  // that already clashes keeps its other edits). The overlap warning shows as soon as the choice is made.
+  const overlap = overlapNote("visit-overlap");
+  const hitNow = (at) => (!old || person !== old.assigneeID || dateField.value !== old.day || at !== oldTime ? clashOf(visitId, person, dateField.value, at) : null);
+  const arrival = arrivalPicker("visit", { time: oldTime, window: oldWindow }, () => paintClash());
+  paintClash = () => { say(""); overlap.show(hitNow(arrival.exact())); };
   const note = h("textarea", { class: "field", id: "visit-note", rows: "3", maxlength: String(NOTE_MAX), placeholder: "e.g. Check the chimney flashing", "aria-describedby": "visit-note-hint" });
   note.value = old ? String(old.note || "").slice(0, NOTE_MAX) : "";
   const submit = h("button", { class: "btn btn-filled", type: "submit", id: "visit-save" }, old ? "Save changes" : "Assign");
@@ -625,6 +702,8 @@ function openForm({ jobId = "", visitId = "", route, opener = "", fromVisits = f
     const a = arrival.read();
     if (a.problem) { say(a.problem); return arrival.timeField.focus(); }
     const at = a.time, win = a.window;
+    const hit = hitNow(at);
+    if (hit && hit.kind === "clash") { say(CLASH(hit)); return arrival.timeField.focus(); }
     day = dateField.value;
     const reports = options.filter((o) => chosen.has(o.write)).map((o) => o.write), words = note.value.trim().slice(0, NOTE_MAX);
     let mine, id = visitId;
@@ -669,12 +748,12 @@ function openForm({ jobId = "", visitId = "", route, opener = "", fromVisits = f
       : h("div", { class: "search" }, h("label", { for: "visit-job", text: "Job" }), jobField),
     h("fieldset", { class: "choices", id: "visit-who" }, h("legend", { text: "Who is going" }),
       people.map((p) => h("label", { class: "choice" },
-        h("input", { type: "radio", name: "visit-who", value: p.id, id: `visit-who-${p.id}`, checked: p.id === person, onchange: () => { person = p.id; } }),
+        h("input", { type: "radio", name: "visit-who", value: p.id, id: `visit-who-${p.id}`, checked: p.id === person, onchange: () => { person = p.id; paintClash(); } }),
         h("span", { text: p.name + (p.id === me ? " (you)" : "") })))),
     h("fieldset", { class: "choices" }, h("legend", { text: "Which day" }),
       h("div", { class: "segs", role: "group", "aria-label": "Which day" }, quick),
       h("div", { class: "search" }, h("label", { for: "visit-day", text: "Date" }), dateField)),
-    arrival.el,
+    arrival.el, overlap.el,
     h("fieldset", { class: "choices", id: "visit-reports" }, h("legend", { text: "Reports to complete" }),
       h("p", { class: "style-note", text: "Optional. They see these on the visit so they know what's expected." }),
       options.map((o, i) => h("label", { class: "choice" },
