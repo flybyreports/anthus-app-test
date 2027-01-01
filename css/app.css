@@ -599,6 +599,12 @@ a.share-row { text-decoration: none; }
 .ask[open] { display: grid; gap: 16px; }
 .ask-icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--primary-c); color: var(--on-primary-c); }
 .ask .actions { margin-top: 8px; justify-content: flex-end; }
+/* Potential overlap (owner, 1 Jan 2027): a basic dialog, supporting text in body-medium */
+.overlap-ask p, .cancel-ask > p { font: var(--body-medium); letter-spacing: var(--ls-body-medium); color: var(--on-variant); }
+.cancel-ask .search { margin-top: 0; }
+/* Assigned to someone who has left (journeys review, B5): words and the warning icon, in the error color */
+.visit-gone { display: flex; gap: 8px; align-items: center; color: var(--error); font: var(--label-large); letter-spacing: var(--ls-label-large); }
+.visit-gone .icon { width: 18px; height: 18px; }
 .sheet { padding: 0; }
 .sheet-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 16px 12px 0 24px; }
 .sheet-body { display: grid; gap: 12px; padding: 8px 24px 24px; }
