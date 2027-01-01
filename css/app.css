@@ -366,9 +366,9 @@ select.field { background: var(--surface); }
 .visit-person { margin: 16px 0 8px; }
 .visit-people > .visit-person:first-child { margin-top: 0; }
 /* Arrival (Phase 4): Exact time, Morning, Afternoon or Any time, as filter chips that wrap (a radio group underneath) */
-.arrival-chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 0; }
+.arrival-chips { display: flex; flex-wrap: wrap; gap: 12px 8px; padding: 6px 0; }
 .arrival-chip { position: relative; display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 16px; border: 1px solid var(--outline); border-radius: 8px; background: none; color: var(--on-variant); font: var(--label-large); letter-spacing: var(--ls-label-large); cursor: pointer; }
-.arrival-chip::after { content: ""; position: absolute; inset: -4px 0; }      /* a 40 px tall target with the 8 px gap between rows */
+.arrival-chip::after { content: ""; position: absolute; inset: -6px 0; }      /* a 44 px tall target (the 8 px gap between rows, and the chips' padding above and below) */
 .arrival-chip input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
 .arrival-chip .arrival-check { display: none; width: 18px; height: 18px; }
 .arrival-chip:hover { background: color-mix(in srgb, var(--on-surface) 8%, transparent); }
@@ -377,23 +377,34 @@ select.field { background: var(--surface); }
 .arrival-chip:has(input:focus-visible) { outline: 3px solid var(--primary); outline-offset: 2px; }
 .arrival-hours { margin: 4px 0 0; }
 .choices .arrival-time { margin-top: 12px; }
-.sheet-body .choices.arrival { gap: 4px; }
-/* A visit the client canceled: muted, the name struck through */
+.sheet-body .choices.arrival, .sheet-scroll .choices.arrival { gap: 4px; }
+/* A visit the client canceled: a muted row with a "Canceled" status and the reason (nothing struck through) */
 .visit-canceled { background: var(--surface-low); color: var(--on-variant); }
-.visit-struck { text-decoration: line-through; color: var(--on-variant); }
-.visit-canceled-line { display: flex; align-items: center; gap: 4px; }
-.visit-canceled-line .icon { width: 16px; height: 16px; flex: none; }
-/* A client's request to move a visit: a tinted card under it */
-.visit-list:has(.menu) { overflow: visible; }      /* the request's More menu may reach past the list */
+.visit-canceled .item-title { color: var(--on-surface); }
+.chip-canceled { background: transparent; color: var(--on-variant); border-color: var(--outline); }
+/* 44 px targets on visit rows and in the scheduling dialogs (owner's review, 31 Dec 2026) */
+.visit .btn, .sheet-pinned .btn { min-height: 44px; }
+/* The visit's booked time, said in full while a request or proposal is about it */
+.visit-current { font: var(--title-small); letter-spacing: var(--ls-title-small); color: var(--on-surface); }
+/* A client's request to move a visit (and a proposal awaiting the client): a tinted card under it, in both themes */
 .visit-request { flex-basis: 100%; display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 4px 12px; padding: 12px 16px; border-radius: var(--radius); background: var(--primary-c); color: var(--on-primary-c); }
 .visit-request-icon { width: 20px; height: 20px; margin-top: 2px; color: var(--on-primary-c); }
 .visit-request-words { display: grid; gap: 4px; min-width: 0; }
-.visit-request-words p { margin: 0; overflow-wrap: anywhere; }
-.visit-request-line { font: var(--body-medium); letter-spacing: var(--ls-body-medium); color: var(--on-primary-c); }
+.visit-request-words p, .visit-request-title { margin: 0; overflow-wrap: anywhere; }
+.visit-request-title { font: var(--title-small); letter-spacing: var(--ls-title-small); color: var(--on-primary-c); }
+.visit-request-line { font: var(--body-large); letter-spacing: var(--ls-body-large); color: var(--on-primary-c); }
+.visit-request-note { font: var(--body-medium); letter-spacing: var(--ls-body-medium); color: var(--on-primary-c); white-space: pre-line; }
+.visit-request-hint { font: var(--body-small); letter-spacing: var(--ls-body-small); color: var(--on-primary-c); }
 .visit-request .btn-text { color: var(--on-primary-c); }
-.visit-request .icon-btn { color: var(--on-primary-c); }
-.visit-request-actions { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 4px; }
-.visit-request-more { position: relative; margin-left: auto; }
+.visit-request-actions { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 8px; }
+/* "Needs response" on Today and the Visits page */
+.needs-response > .muted { margin: -8px 0 12px; }
+.needs-response-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.needs-response-top .icon { width: 20px; height: 20px; flex: none; color: var(--on-variant); }
+.needs-response-item .item-sub { overflow-wrap: anywhere; }
+.day > .needs-response { margin: 0; }
+.day > .needs-response h2 { padding: 0 8px; }
+.day > .needs-response > .muted { padding: 0 8px; }
 .choices { display: grid; gap: 4px; min-width: 0; margin: 0; padding: 0; border: 0; }
 .choices legend { padding: 0; margin-bottom: 4px; }
 .choices .segs { margin-top: 0; }
@@ -566,6 +577,13 @@ a.share-row { text-decoration: none; }
 .switch input:focus-visible + .switch-track { outline: 3px solid var(--primary); outline-offset: 2px; }
 .switch input:disabled + .switch-track { opacity: .38; }
 .switch-fixed { cursor: default; }
+/* A setting someone can't change: its state in words, not a control (no border, no pointer, never in the tab order) */
+.setting-state { display: inline-flex; align-items: center; gap: 4px; flex: none; font: var(--label-large); letter-spacing: var(--ls-label-large); color: var(--on-variant); cursor: default; user-select: none; }
+.setting-state.is-on { color: var(--success); }
+.setting-state .icon { width: 18px; height: 18px; }
+.setting-saving { display: inline-flex; align-items: center; gap: 4px; }
+.setting-saving .icon { width: 16px; height: 16px; }
+.footer-off { margin-top: 0; }
 .team-note { margin: 16px 0 0; }
 /* Material 3 dialogs: 28px corners, surface container high, 24px inside */
 .ask, .sheet { width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 24px; border: 0; border-radius: 28px; background: var(--surface-high); color: var(--on-surface); box-shadow: 0 4px 8px 3px rgba(0, 0, 0, .15), 0 1px 3px rgba(0, 0, 0, .3); overflow-y: auto; }
@@ -580,7 +598,20 @@ a.share-row { text-decoration: none; }
 .sheet-body { display: grid; gap: 12px; padding: 8px 24px 24px; }
 .sheet-body .search, .sheet-body .note, .sheet-body .actions { margin-top: 0; }
 .sheet-body form { display: grid; gap: 16px; }
-.sheet-body textarea.field { resize: vertical; min-height: 88px; }
+.sheet-body textarea.field, .sheet-scroll textarea.field { resize: vertical; min-height: 88px; }
+/* A dialog whose title (and Close) and actions stay in view, with the form scrolling between (owner's review, 31 Dec
+   2026: Change visit, Assign a visit, Propose another time). Short windows, the on-screen keyboard and the safe area too. */
+.sheet-pinned[open] { display: flex; flex-direction: column; overflow: hidden; }
+.sheet-pinned .sheet-top { flex: none; padding-bottom: 8px; }
+.sheet-pinned .sheet-form, .sheet-pinned .sheet-body { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.sheet-pinned .sheet-body { display: grid; overflow-y: auto; }
+.sheet-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: grid; gap: 16px; align-content: start; padding: 8px 24px 16px; }
+.sheet-scroll .search, .sheet-scroll .note { margin-top: 0; }
+.sheet-foot { flex: none; display: grid; gap: 12px; padding: 12px 24px max(16px, env(safe-area-inset-bottom)); border-top: 1px solid var(--outline-v); background: var(--surface-high); }
+.sheet-foot .actions, .sheet-foot .error, .sheet-foot .style-note { margin-top: 0; }
+.propose-summary { display: grid; gap: 8px; margin: 0; padding: 12px 16px; border-radius: 12px; background: var(--card); }
+.propose-summary dt { font: var(--label-medium); letter-spacing: var(--ls-label-medium); color: var(--on-variant); }
+.propose-summary dd { margin: 0; font: var(--body-large); letter-spacing: var(--ls-body-large); overflow-wrap: anywhere; }
 .sheet-wait { display: flex; align-items: center; gap: 12px; min-height: 64px; font: var(--title-medium); letter-spacing: var(--ls-title-medium); }
 .share-rows { display: grid; margin: 0 -24px; }
 .share-row { display: flex; align-items: center; gap: 16px; min-height: 64px; padding: 8px 24px; border: 0; border-top: 1px solid var(--outline-v); background: none; color: var(--on-surface); font: inherit; text-align: left; cursor: pointer; }
