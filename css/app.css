@@ -280,6 +280,11 @@ select.field { background: var(--surface); }
 .frame-large img { max-height: calc(100vh - 48px); }
 .photo-open:focus-visible { outline-offset: -3px; }
 .photo-text { padding: 12px 16px 16px; display: grid; gap: 4px; }
+/* A video the service won't show to clients: an icon and words, never color alone (existing type roles only). */
+.video-blocked { display: flex; align-items: center; gap: 6px; margin: 4px 0 0; color: var(--on-variant); font: var(--label-medium); letter-spacing: var(--ls-label-medium); }
+.video-blocked .icon { width: 18px; height: 18px; flex: none; }
+.video-blocked-note p { margin: 0; }
+.video-blocked-list { margin: 4px 0 0; padding-left: 18px; }
 .photo-caption { font: var(--body-medium); letter-spacing: var(--ls-body-medium); overflow-wrap: anywhere; }
 .badge { position: absolute; left: 8px; top: 8px; padding: 4px 8px; border-radius: 8px; background: var(--inverse-surface); color: var(--inverse-on-surface); font: var(--label-medium); letter-spacing: var(--ls-label-medium); }
 
