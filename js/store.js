@@ -277,6 +277,31 @@ export function dayDate(day) {
   const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12);
   return localDay(d) === m[0] ? d : null;
 }
+// The job's time zone (final review: the job's zone everywhere, never this computer's). As the service decides "today"
+// (appointments.js scheduleZone): the zone of the job's client link (shares.tz, the zone of the phone that shared it);
+// with no link on the job, the zone of the company's most recently made link; with none at all, this browser's own.
+const zoneOk = new Map();
+const validZone = (tz) => {
+  if (typeof tz !== "string" || !tz || tz.length > 64) return false;
+  if (!zoneOk.has(tz)) { try { new Intl.DateTimeFormat("en-US", { timeZone: tz }); zoneOk.set(tz, true); } catch { zoneOk.set(tz, false); } }
+  return zoneOk.get(tz);
+};
+export const browserZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch { return "UTC"; } };
+export function zoneFor(jobId) {
+  const own = jobId ? shareFor(jobId) : null;
+  if (own && validZone(own.tz)) return own.tz;
+  let newest = null;
+  for (const s of store.shares || []) if (validZone(s.tz) && (!newest || (Number(s.created_at) || 0) >= (Number(newest.created_at) || 0))) newest = s;
+  return newest ? newest.tz : browserZone();
+}
+// "Today" as a calendar day ("yyyy-MM-dd") in a time zone; jobToday(jobId) in the job's (no job: the company's).
+export function todayIn(tz, at = Date.now()) {
+  try {
+    const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(at)).map((x) => [x.type, x.value]));
+    return `${p.year}-${p.month}-${p.day}`;
+  } catch { return localDay(new Date(at)); }
+}
+export const jobToday = (jobId) => todayIn(zoneFor(jobId));
 export function addDays(day, n) { const d = dayDate(day) || new Date(); d.setDate(d.getDate() + n); return localDay(d); }
 // The Sunday that starts the week `day` is in.
 export const weekStart = (day) => addDays(day, -(dayDate(day) || new Date()).getDay());

@@ -4,7 +4,7 @@
 import { api } from "./api.js";
 import { store, team, canChange, personName, ROLE_NAMES, ROLE_MEANS, job, photo, report, photosOf, reportsOf, blocksOf, commentsOn,
   allJobs, allReports, recentActivity, isSubmitted, isSigned, isLocked, reportTime, photoTime, loadShares, shareFor, knowsSignoff, requiresSignoff, keepSignoff, refreshPlan,
-  shareJob, linkAsksFor, linkApproval, reportApproval, isLinkSignoff, signoffIsOld, canAskAgain, ASK_NAME, ASK_MEANS, allVisits, visitDone, localDay, addDays } from "./store.js";
+  shareJob, linkAsksFor, linkApproval, reportApproval, isLinkSignoff, signoffIsOld, canAskAgain, ASK_NAME, ASK_MEANS, allVisits, visitDone, addDays, jobToday } from "./store.js";
 import * as editor from "./editor.js";
 import * as sending from "./send.js";
 import { h, add, icon, time, date, dayName, when, fullWhen, count, announce, statusChip, approvalWords, approvalLine, earlierWords } from "./dom.js";
@@ -36,15 +36,19 @@ export function todayList(route) {
   const switcher = h("div", { class: "segs today-switch", role: "group", "aria-label": "Show" },
     [["today", "Today"], ["week", "Last 7 days"]].map(([range, label]) =>
       h("button", { class: "seg" + (ui.todayRange === range ? " is-on" : ""), type: "button", id: `today-range-${range}`, "aria-pressed": ui.todayRange === range ? "true" : "false", onclick: pick(range) }, icon("check", "seg-check"), label)));
-  const box = h("div", {}, paneHead("Today", h("p", { class: "muted", text: week ? "New photos and reports from the last 7 days. This list updates by itself." : "New photos and reports from your team today. This list updates by itself." }), switcher));
-  if (!store.loaded) return add(box, loading());
-  add(box, todayLine());      // "3 visits today, 1 done", only on a day that has visits
+  const about = h("p", { class: "muted", text: week ? "New photos and reports from the last 7 days. This list updates by itself." : "New photos and reports from your team today. This list updates by itself." });
+  // Final review polish: the exception queues come first, above the Today / Last 7 days filter (which is about the
+  // activity list below it).
+  const box = h("div", {}, paneHead("Today"));
+  if (!store.loaded) return add(box, about, switcher, loading());
   const waiting = needsResponse(route, "today");      // clients' reschedule requests still waiting, each a link to the visit
   if (waiting) add(box, h("div", { class: "day" }, waiting));
   // The office queue (follow-up items 4 and 7): changes the client wasn't told about, and work for people who have left.
   const untold = notNotifiedQueue(route, "today"), left = departedQueue(route, "today");
   if (untold) add(box, h("div", { class: "day" }, untold));
   if (left) add(box, h("div", { class: "day" }, left));
+  add(box, h("div", { class: "today-filters", id: "today-filters" }, about, switcher));
+  add(box, todayLine());      // "3 visits today, 1 done", only on a day that has visits
   add(box, todayPayments());  // what the company is still owed, only while payments show (the phones' Home card)
   const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
   const events = recentActivity(7).filter((e) => week || e.at >= midnight.getTime());
@@ -649,16 +653,16 @@ function wordButton(r) {
 /// visits in the next 7 days not yet done, and drafts waiting to be finished. Nothing to show: null (the usual words).
 function comingUp() {
   if (!store.loaded) return null;
-  const today = localDay(), end = addDays(today, 6);
-  const open = allVisits().filter((v) => !visitDone(v) && v.data.day <= end);
+  // (Each visit's "today" is its job's, in the job's time zone.)
+  const open = allVisits().filter((v) => !visitDone(v) && v.data.day <= addDays(jobToday(v.data.jobID), 6));
   // Today's remaining work first (including anything left from earlier days), then the visits ahead, then drafts.
-  const now = open.filter((v) => v.data.day <= today).slice(0, 8);
-  const ahead = open.filter((v) => v.data.day > today).slice(0, 8);
+  const now = open.filter((v) => v.data.day <= jobToday(v.data.jobID)).slice(0, 8);
+  const ahead = open.filter((v) => v.data.day > jobToday(v.data.jobID)).slice(0, 8);
   const drafts = allReports().filter((r) => job(r.data.jobID) && !isSubmitted(r)).slice(0, 5);
   if (!now.length && !ahead.length && !drafts.length) return null;
   const visitRow = (v) => { const j = job(v.data.jobID);
     return h("a", { class: "item", href: `#/today/job/${j.id}`, id: `cu-visit-${v.id}` }, h("span", { class: "item-title", text: j.data.name || "Untitled job" }),
-      h("span", { class: "item-sub", text: [dayLabelShort(v.data.day), arrivalShort(v), personName(v.data.assigneeID) || v.data.assigneeName || ""].filter(Boolean).join(" · ") })); };
+      h("span", { class: "item-sub", text: [dayLabelShort(v.data.day, v.data.jobID), arrivalShort(v), personName(v.data.assigneeID) || v.data.assigneeName || ""].filter(Boolean).join(" · ") })); };
   const part = (id, title, rows) => rows.length && h("section", { class: "block", "aria-labelledby": id }, h("h2", { id, text: title }), h("div", { class: "items items-card" }, rows));
   return h("div", { class: "page coming-up", id: "coming-up" }, h("h1", { text: "Coming up" }),
     h("p", { class: "muted", text: "Open any of these to pick up the work, or choose something on the left." }),
@@ -667,7 +671,7 @@ function comingUp() {
     part("cu-drafts", "Drafts to finish", drafts.map((r) => h("a", { class: "item", href: `#/today/report/${r.id}`, id: `cu-draft-${r.id}` },
       h("span", { class: "item-title", text: reportTitle(r) }), h("span", { class: "item-sub", text: `${job(r.data.jobID).data.name || "Untitled job"} · Last changed ${when(reportTime(r))}` })))));
 }
-const dayLabelShort = (day) => { const d = new Date(day + "T12:00:00"); const t = localDay(); return day === t ? "Today" : day === addDays(t, 1) ? "Tomorrow" : d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }); };
+const dayLabelShort = (day, jobId) => { const d = new Date(day + "T12:00:00"); const t = jobToday(jobId); return day === t ? "Today" : day === addDays(t, 1) ? "Tomorrow" : d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }); };
 
 function backLink(route) {
   const names = { today: "Today", jobs: "Jobs", reports: "Reports" };

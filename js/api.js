@@ -120,7 +120,9 @@ export const api = {
   answerRequest: (team, id, body) => send("POST", `/teams/${team}/appointment-requests/${encodeURIComponent(id)}`, body),
   // "Mark as told" (follow-up item 4): someone here told the client about a change the service couldn't email. Recorded
   // with who and when; never an email. The answer carries the visit as stored now: { ok, already, visit }.
-  clientTold: (team, visitId) => send("POST", `/teams/${team}/visits/${encodeURIComponent(visitId)}/client-told`, {}),
+  // (Final review P1-07: how they told the client, and the notice they were looking at; Undo within 2 minutes.)
+  clientTold: (team, visitId, body = {}) => send("POST", `/teams/${team}/visits/${encodeURIComponent(visitId)}/client-told`, body),
+  undoClientTold: (team, visitId, body = {}) => send("POST", `/teams/${team}/visits/${encodeURIComponent(visitId)}/client-told/undo`, body),
   hasFile: async (team, name) => {
     try { await send("HEAD", `/teams/${team}/files/${encodeURIComponent(name)}`, undefined, true); return true; }
     catch (e) { if (e.kind === "missing") return false; throw e; }
