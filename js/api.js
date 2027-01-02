@@ -91,6 +91,9 @@ export const api = {
   file: async (team, name) => (await send("GET", `/teams/${team}/files/${encodeURIComponent(name)}`, undefined, true)).blob(),
   // The same route the phones upload photos and report PDFs through.
   putFile: (team, name, bytes, type) => send("PUT", `/teams/${team}/files/${encodeURIComponent(name)}`, undefined, false, { bytes, type }),
+  // Videos the service won't show to clients (it couldn't check them for location details): { videos: [{ name, check,
+  // shareable, code, reason, checkedAt }] }. Without names, every such video of the company.
+  videoChecks: (team) => send("GET", `/teams/${team}/video-checks`),
   removeFile: (team, name) => send("DELETE", `/teams/${team}/files/${encodeURIComponent(name)}`),
   // Emails a report's PDF (already uploaded as report-{id}.pdf) to the client. Replies go to the person signed in.
   // `tzOffset` is how far this computer's clock is from UTC, so the date in the email is the date printed on the PDF.

@@ -2,7 +2,7 @@
 // Photos are always shown whole: previews fit inside their frame and are never cropped.
 
 import { api, sentence } from "./api.js";
-import { store, photosOf, job } from "./store.js";
+import { store, photosOf, job, videoBlocked, NOT_SHOWN } from "./store.js";
 import { h, add, icon, fullWhen, announce } from "./dom.js";
 
 const urls = new Map();      // file name -> address of the copy held in memory
@@ -117,17 +117,21 @@ export function openPhoto(photoId, list) {
     const j = job(d.jobID);
     const facts = h("dl", { class: "facts" });
     const fact = (k, v) => v && add(facts, h("div", {}, h("dt", { text: k }), h("dd", { text: v })));
-    fact("Taken", fullWhen(Number(d.takenAt)));
+    // An import from the phone's library: its time and place are what the file says, never checked on site.
+    const imported = d.imported === true;
+    fact(imported ? "Taken (from the file)" : "Taken", fullWhen(Number(d.takenAt)));
     fact("Place", d.area);
-    if (typeof d.latitude === "number" && typeof d.longitude === "number") fact("Location", `${d.latitude.toFixed(5)}, ${d.longitude.toFixed(5)}`);
+    if (typeof d.latitude === "number" && typeof d.longitude === "number") fact(imported ? "Location in the file" : "Location", `${d.latitude.toFixed(5)}, ${d.longitude.toFixed(5)}`);
     fact("Job", j ? j.data.name : "");
     fact("Tags", (d.tags || []).join(", "));
     fact("Said on site", d.spokenText);
     add(side,
       h("div", { class: "viewer-top" },
-        h("p", { class: "overline", text: photos.length > 1 ? `${d.videoFileName ? "Video" : "Photo"} ${at + 1} of ${photos.length}` : d.videoFileName ? "Video" : "Photo" }),
+        h("p", { class: "overline", text: (photos.length > 1 ? `${d.videoFileName ? "Video" : "Photo"} ${at + 1} of ${photos.length}` : d.videoFileName ? "Video" : "Photo") + (d.imported === true ? " · Imported" : "") }),
         h("button", { class: "btn btn-text", type: "button", onclick: close }, icon("close"), "Close")),
       h("h2", { class: d.caption ? "" : "muted", text: d.caption || "No caption" }),
+      d.imported === true && h("p", { class: "note", id: "viewer-imported" }, icon("download"), h("span", { text: "Imported from the phone's library. Where and when it was taken come from the file and weren't checked on site." })),
+      videoBlocked(p) && h("p", { class: "note video-blocked-note", id: "viewer-video-blocked" }, icon("hidden"), h("span", {}, h("strong", { text: `${NOT_SHOWN}. ` }), videoBlocked(p).reason)),
       facts,
       h("div", { class: "actions" },
         d.fileName && h("button", { class: "btn btn-filled", type: "button", onclick: (ev) => download(d.fileName, ev.currentTarget) }, icon("download"), "Download"),

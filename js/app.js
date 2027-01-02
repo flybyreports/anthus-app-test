@@ -2,7 +2,7 @@
 
 import { isLocal, devShortcut, CONTACT, onTestServer, APP_STORE, GOOGLE_PLAY, IOS_LIVE } from "./config.js";
 import { api, setToken, sentence } from "./api.js";
-import { store, team, takeSession, resetRecords, pull, loadShares, savedToken, saveToken, savedUntil, saveUntil, saveTeam, ROLE_NAMES } from "./store.js";
+import { store, team, takeSession, resetRecords, pull, loadShares, loadVideoChecks, savedToken, saveToken, savedUntil, saveUntil, saveTeam, ROLE_NAMES } from "./store.js";
 import { h, add, icon, announce } from "./dom.js";
 import { forgetFiles, notice } from "./photos.js";
 import * as views from "./views.js";
@@ -82,6 +82,8 @@ async function tick() {
   try {
     let changed = await pull();
     if (store.shares === null || route().kind === "job" || route().kind === "report") changed = (await loadShares()) || changed;
+    // Videos the service won't show to clients (said on their tiles and in Share with client).
+    if (store.videoChecks === null || route().kind === "job") changed = (await loadVideoChecks()) || changed;
     banner("");
     if (changed) { draw(true); views.refreshSending(); }      // an open preview is made again when the report changed underneath it
   } catch (e) { problem(e); }

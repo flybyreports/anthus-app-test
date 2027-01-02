@@ -4,7 +4,7 @@
 import { api } from "./api.js";
 import { store, team, canChange, personName, ROLE_NAMES, ROLE_MEANS, job, photo, report, photosOf, reportsOf, blocksOf, commentsOn,
   allJobs, allReports, recentActivity, isSubmitted, isSigned, isLocked, reportTime, photoTime, loadShares, shareFor, knowsSignoff, requiresSignoff, keepSignoff, refreshPlan,
-  shareJob, linkAsksFor, linkApproval, reportApproval, isLinkSignoff, signoffIsOld, canAskAgain, ASK_NAME, ASK_MEANS, allVisits, visitDone, addDays, jobToday } from "./store.js";
+  shareJob, linkAsksFor, linkApproval, reportApproval, isLinkSignoff, signoffIsOld, canAskAgain, ASK_NAME, ASK_MEANS, allVisits, visitDone, addDays, jobToday, videoBlocked, NOT_SHOWN } from "./store.js";
 import * as editor from "./editor.js";
 import * as sending from "./send.js";
 import { h, add, icon, time, date, dayName, when, fullWhen, count, announce, statusChip, approvalWords, approvalLine, earlierWords } from "./dom.js";
@@ -323,12 +323,18 @@ export function jobPage(route) {
   else {
     const grid = h("ul", { class: "photo-grid" });
     for (const p of photos) {
+      // A video the service won't show to clients says so, with an icon and words (never color alone); the reason is in
+      // the viewer and in Share with client.
+      const blocked = videoBlocked(p);
       grid.appendChild(h("li", { class: "photo-card" },
-        h("button", { class: "photo-open", type: "button", id: `photo-${p.id}`, "aria-label": `Open ${photoAlt(p)}`, onclick: () => openPhoto(p.id, photos) },
+        h("button", { class: "photo-open", type: "button", id: `photo-${p.id}`, "aria-label": `Open ${photoAlt(p)}${p.data.imported === true ? ". Imported" : ""}${blocked ? `. ${NOT_SHOWN}` : ""}`, onclick: () => openPhoto(p.id, photos) },
           photoFrame(p), p.data.videoFileName && h("span", { class: "badge", text: "Video" })),
         h("div", { class: "photo-text" },
           h("p", { class: "photo-caption" + (p.data.caption ? "" : " muted"), text: p.data.caption || "No caption" }),
-          h("p", { class: "item-meta", text: [when(photoTime(p)), p.data.area].filter(Boolean).join(" · ") }))));
+          h("p", { class: "item-meta", text: [when(photoTime(p)), p.data.area].filter(Boolean).join(" · ") }),
+          // Imported from the phone's library (the phones send imported: true): said so, and never taken as on site.
+          p.data.imported === true && h("p", { class: "video-blocked photo-imported", id: `photo-imported-${p.id}` }, icon("download"), h("span", { text: "Imported" })),
+          blocked && h("p", { class: "video-blocked", id: `photo-blocked-${p.id}`, title: blocked.reason }, icon("hidden"), h("span", { text: NOT_SHOWN })))));
     }
     photoBox.appendChild(grid);
   }
@@ -393,6 +399,7 @@ function clientLink(j, route) {
       h("span", { class: "muted small", id: "cl-opened", text: opened + (s.created_at ? ` · Created ${date(s.created_at)}` : "") })),
     shown && h("div", { class: "search" }, h("label", { for: "cl-url", text: "Link to send to your client" }), field),
     h("p", { class: "muted small", text: s.all_photos ? "Shows this job's submitted reports and all of the job's photos." : "Shows this job's submitted reports and the photos in them. Drafts stay with your team." }),
+    blockedVideos(j),
     emailBox);
   // Where the client's approval stands, and (until they approve) the choice to ask for it.
   const ap = linkApproval(s), target = report(linkAsksFor(s));
@@ -433,6 +440,16 @@ function clientLink(j, route) {
     add(actions, h("button", { class: "btn btn-outline push-end", type: "button", id: "cl-off", onclick: () => { ui.confirmOff = j.id; route.redraw("cl-off-no"); } }, "Stop sharing"));
   }
   return add(box, actions, viewerNote);
+}
+
+// The job's videos the service won't show on the client link, each with the service's reason (so none is taken as shared).
+function blockedVideos(j) {
+  const list = photosOf(j.id).filter((p) => videoBlocked(p));
+  if (!list.length) return null;
+  return h("div", { class: "note video-blocked-note", id: "cl-videos-blocked", role: "group", "aria-labelledby": "cl-videos-blocked-t" }, icon("hidden"),
+    h("div", {},
+      h("p", { id: "cl-videos-blocked-t" }, h("strong", { text: `${NOT_SHOWN}: ${count(list.length, "video")}` })),
+      h("ul", { class: "video-blocked-list" }, list.map((p) => h("li", { id: `cl-video-blocked-${p.id}` }, h("span", { text: `${p.data.caption || "Video"}: ` }), h("span", { text: videoBlocked(p).reason || "Anthus couldn't check this video for location details." }))))));
 }
 
 // ---------------------------------------------------------------- One report

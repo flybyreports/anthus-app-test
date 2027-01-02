@@ -536,6 +536,14 @@ export function activityPage(route) {
   return box;
 }
 
+// Lines the office words itself (the scheduled job's reminders, 2 Jan 2027): [who, what, icon]. "Sent" means handed to
+// the mail service, never that it arrived.
+const OWN_WORDS = {
+  review_reminder_sent: (p) => ["Anthus", `sent the client a review reminder${p.number ? ` (invoice ${p.number})` : ""}`, "mail"],
+  review_reminder_failed: (p) => ["Anthus", `couldn't send the client a review reminder${p.number ? ` (invoice ${p.number})` : ""}. The mail service refused it.`, "warn"],
+  estimate_reminder_failed: (p) => ["Anthus", `couldn't send the client a reminder about ${p.title ? `estimate ${p.title}` : "an estimate"}. The mail service refused it.`, "warn"],
+  estimate_reminders_stopped: (p) => ["The client", `stopped estimate reminders${p.title ? ` for ${p.title}` : ""}`, "person"],
+};
 function line(it) {
   const person = !!it.userId, j = it.jobId ? job(it.jobId) : null;
   const r = it.kind === "report" && it.recordId && !/deleted$/.test(it.action) ? report(it.recordId) : null;      // (report_deleted; "deleted" in lines logged before the action names)
@@ -547,9 +555,10 @@ function line(it) {
     ? (j ? h("a", { href: r ? `#/reports/report/${r.id}` : `#/jobs/job/${j.id}`, class: "activity-job small", id: `activity-link-${it.id}`, text: self ? "Open job" : r ? `Open report · ${j.data.name || it.jobTitle || "Untitled job"}` : j.data.name || it.jobTitle || "Untitled job" })
       : h("span", { class: "item-sub", text: it.jobTitle }))
     : null;
+  const said = OWN_WORDS[it.action] ? OWN_WORDS[it.action](it.params || {}) : null;
   return h("li", { class: "person activity-item", id: `activity-${it.id}` },
-    person ? h("span", { class: "avatar avatar-small", "aria-hidden": "true", text: initials(it.userName) }) : h("span", { class: "avatar avatar-small avatar-wait", "aria-hidden": "true" }, icon(it.userName === "Client" ? "person" : "link")),
-    h("span", { class: "person-main" }, h("span", {}, h("strong", { text: it.userName }), " ", it.summary), where),
+    person ? h("span", { class: "avatar avatar-small", "aria-hidden": "true", text: initials(it.userName) }) : h("span", { class: "avatar avatar-small avatar-wait", "aria-hidden": "true" }, icon(said ? said[2] : it.userName === "Client" ? "person" : "link")),
+    h("span", { class: "person-main" }, h("span", { id: `activity-words-${it.id}` }, h("strong", { text: said ? said[0] : it.userName }), " ", said ? said[1] : it.summary), where),
     h("span", { class: "item-meta activity-time", text: time(it.at) }));
 }
 

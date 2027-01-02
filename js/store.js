@@ -24,6 +24,7 @@ export const store = {
   loaded: false,      // the first full pull has finished
   seq: 0,
   shares: null,       // null until loaded; then a list from the shares route
+  videoChecks: null,  // null until loaded; then Map video file name -> { code, reason } of videos not shown to clients
   records: new Map(), // "kind:id" -> { kind, id, data, updatedAt, updatedBy }
 };
 
@@ -112,7 +113,7 @@ export async function refreshPlan() {
 }
 
 export function resetRecords() {
-  store.records = new Map(); store.seq = 0; store.loaded = false; store.shares = null; index = null;
+  store.records = new Map(); store.seq = 0; store.loaded = false; store.shares = null; store.videoChecks = null; index = null;
   resetPay();
 }
 
@@ -151,6 +152,22 @@ export async function loadShares() {
   store.shares = next;
   return changed;
 }
+// Videos the service won't show on a client page (it couldn't check them for location details, see the service's
+// video.js), with the reason it gives. A service without the route (older) answers nothing: none blocked.
+export async function loadVideoChecks() {
+  const teamId = store.teamId;
+  let got;
+  try { got = await api.videoChecks(teamId); } catch (e) { if (e && e.kind === "signedout") throw e; got = { videos: [] }; }
+  if (teamId !== store.teamId) return false;
+  const next = new Map((got.videos || []).filter((v) => v && v.shareable === false && typeof v.name === "string").map((v) => [v.name, { code: v.code || "", reason: v.reason || "" }]));
+  const changed = JSON.stringify([...next]) !== JSON.stringify([...(store.videoChecks || new Map())]) || store.videoChecks === null;
+  store.videoChecks = next;
+  return changed;
+}
+// The service's word on this photo record's video, when it won't be shown to clients: { code, reason }; else null.
+export const videoBlocked = (p) => (p && p.data && p.data.videoFileName && store.videoChecks && store.videoChecks.get(p.data.videoFileName)) || null;
+export const NOT_SHOWN = "Not shown to clients";
+// (Photo and video records imported from the phone's library carry imported: true; see views.js and photos.js.)
 // Used after this page saves something, so the page shows it without waiting for the next pull.
 export function putRecord(r) { store.records.set(`${r.kind}:${r.id}`, r); index = null; }
 export function dropRecord(kind, id) { store.records.delete(`${kind}:${id}`); index = null; }
