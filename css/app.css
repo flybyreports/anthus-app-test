@@ -758,3 +758,45 @@ a.share-row { text-decoration: none; }
   .ask .actions { flex-direction: column-reverse; align-items: stretch; }
   .ask .actions .btn { width: 100%; justify-content: center; }
 }
+
+/* ---- Final review (1 Jan 2027) ---- */
+/* P0-02, wireframe B: the time asked for is no longer available. The current confirmed visit on a card of its own, the
+   time asked for with why, then one filled button (Propose another time) and Decline request, stacked full width. */
+.visit-request-part { display: grid; gap: 4px; }
+.visit-request-confirmed { padding: 12px 16px; border-radius: var(--radius); background: var(--card); color: var(--on-surface); border: 1px solid var(--card-line); }
+.visit-request-overline { font: var(--label-medium); letter-spacing: var(--ls-label-medium); color: var(--on-variant); }
+.visit-request-asked .visit-request-overline { color: var(--on-primary-c); }
+.visit-request-when { font: var(--title-medium); letter-spacing: var(--ls-title-medium); }
+.visit-request-confirmed .visit-request-when { color: var(--on-surface); }
+.visit-request-asked { margin-top: 8px; }
+.visit-request-stack { flex-direction: column; align-items: stretch; gap: 8px; }
+.visit-request-stack .btn { width: 100%; justify-content: center; min-height: 48px; }
+.visit-request-unavailable .btn-outline { color: var(--on-primary-c); border-color: var(--outline); background: var(--card); }
+/* P1-06: a refusal under its own field (Which day, Arrival), in the error color; an overlap is an amber warning. */
+.field-error { margin-top: 8px; font: var(--body-medium); letter-spacing: var(--ls-body-medium); }
+.field-error > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.note-amber { background: var(--warn-bg); color: var(--on-surface); border: 1px solid var(--warn); margin: 0 0 16px; }
+.note-amber .icon { color: var(--warn); margin-top: 0; }
+/* P1-07: Mark as told asks how; Undo sits on the told line for two minutes. */
+.told-ask > p { font: var(--body-medium); letter-spacing: var(--ls-body-medium); color: var(--on-variant); margin: 0; }
+.told-ask .choices { margin: 0; }
+.visit-told .btn-text { margin-left: auto; flex: none; }
+.visit-notice-problem { margin-top: 8px; color: var(--on-error-c); }
+/* Polish: the queues' "See all (N)"; the Today filter under the queues; dialog buttons stack (confirming one on top) as
+   soon as their words don't fit side by side; destructive actions in the error color. */
+.queue-more { margin-top: 4px; }
+.today-filters { margin-top: 24px; }
+.today-filters .muted { margin: 0 0 8px; }
+.ask .actions { flex-wrap: wrap-reverse; }
+.ask .actions .btn { white-space: nowrap; }
+.btn-destructive, .ask .btn-destructive { color: var(--error); }
+@media (max-width: 360px) { .ask .actions .btn { white-space: normal; } }
+/* At 320 px and 200% zoom the unavailable card gives its words the whole width (no icon column), so nothing breaks
+   mid-word. */
+.visit-request-unavailable .visit-request-words p { overflow-wrap: break-word; }
+@media (max-width: 360px) {
+  .visit-request-unavailable { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+  .visit-request-unavailable .visit-request-icon { display: none; }
+  .visit-request-unavailable .visit-request-actions, .visit-request-unavailable .visit-request-problem { grid-column: 1 / -1; }
+  .visit-request-confirmed { padding: 8px 12px; }
+}
